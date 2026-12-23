@@ -120,12 +120,12 @@ mise run pipeline-setup
 | Command | What it does |
 |---|---|
 | `mise run pipeline-check` | checks the catalog, the claims, the tasks and the documents; prints the catalog |
-| `mise run crawler-<name>` | runs one crawler, e.g. `mise run crawler-census-dhc` (cached download), and says what changed in its output: new and gone rows, and the number of changed values of each Field |
+| `mise run crawler-<name>` | runs one crawler, e.g. `mise run crawler-census-dhc` (cached download), and says what changed in its output: new and gone rows, the number of changed values of each Field, and the largest change of each with its ZIP |
 | `mise run crawler-<name> -- --refresh` | asks the servers first, and downloads and runs only if a file changed (see [Politeness](#politeness)). After a change in the code, run it without `--refresh`. Add `--force` to download everything again |
 | `mise run pipeline-updates` | asks the sources whether there is something new: a later edition or a changed file. It downloads nothing and needs no key; `-- NAME` asks for one crawler or Field (see [Update the data](#update-the-data)) |
 | `mise run pipeline-verify` | compares the crawler outputs with a second official source (see [Verify the data](#verify-the-data)); `-- NAME` for one crawler or Field |
 | `mise run crawl-all` | runs every crawler, one after another, and stops at the first failure |
-| `mise run pipeline-build` | builds the database for the demo PK set |
+| `mise run pipeline-build` | builds the database for the demo PK set, and says in the same way how it differs from the database that was there |
 | `mise run pipeline-build -- --pk-set full` | builds it for all 42,730 ZIPs (or `--pk-set path/to/pks.csv`; the file may not be named `demo.csv` or `full.csv`) |
 | `mise run pipeline-test` | runs the offline tests (no network) |
 
@@ -514,7 +514,8 @@ mise run pipeline-verify
 
 compares the two ZIP by ZIP (`-- NAME` for one crawler or Field). It prints the share of ZIPs that agree and the largest
 differences, and for a crawler also the Fields that have no second source yet. It fails, with exit code 2, if fewer agree than
-the Reference asks for. The first run downloads the second source (18 MB and 7 MB, no key).
+the Reference asks for. Where there is no second source, it says that nothing was compared; that is no failure. The first run
+downloads the second source (18 MB and 7 MB, no key).
 
 | Field | Its crawler reads | Compared with | Must agree |
 |---|---|---|---|

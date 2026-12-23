@@ -143,6 +143,8 @@ def test_a_reference_module_is_named_after_its_field(module):
     short = module.__name__.rsplit(".", 1)[-1]
     assert module.REFERENCE.name == short
     assert short in {m.__name__.rsplit(".", 1)[-1] for m in fields.MODULES + history.MODULES}
+    for name in module.REFERENCE.values:  # the Fields of that module, as test_a_field_module_is_named_after_its_field has it
+        assert name == short or name.startswith(short + "_")
 
 
 @pytest.mark.parametrize("module", fields.MODULES + history.MODULES, ids=lambda m: m.__name__.split(".", 3)[-1])

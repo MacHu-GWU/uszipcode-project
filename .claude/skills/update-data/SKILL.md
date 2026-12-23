@@ -24,11 +24,9 @@ root of the repository. In a new clone run `mise trust`, `mise install` and `mis
    - More requests than downloaded files is normal for a large file: a connection that broke was continued.
 5. **Compare with a second source**: `mise run pipeline-verify -- <name of the crawler>`. It names the Fields that have no second
    source yet; nothing is compared for them, and that is no failure. If values of such a Field changed, look yourself at the
-   ZIPs that step 4 named, and say in the report that you did only that:
-   - a text file (the Gazetteer, the IRS and ZBP files; some are inside a zip): find the row of the ZIP in the new file in
-     `data_pipeline/.cache/crawlers/<name>/` and compare it with `data_pipeline/output/crawlers/<name>.csv`;
-   - the TIGER/Line shapefile cannot be read as text: see instead that the point of the ZIP (`lat`, `lng` in
-     `data_pipeline/output/crawlers/zip-basics.csv`) lies inside its new box (`bounds_*`).
+   ZIPs that step 4 named: find their rows in the new file in `data_pipeline/.cache/crawlers/<name>/` (a text file, some inside a
+   zip) and compare them with `data_pipeline/output/crawlers/<name>.csv`. Say in the report that you did only that. A shapefile
+   cannot be read as text: say that nothing was compared.
 6. **Build and test**: `mise run pipeline-build`, `mise run pipeline-build -- --pk-set full`, `mise run pipeline-test`.
    - Each build says how the database differs from the one it replaces, in the same way as the crawler. Only the Fields of
      step 4 and those derived from them may be named (`population_density` from the land area, `radius_in_miles` from the

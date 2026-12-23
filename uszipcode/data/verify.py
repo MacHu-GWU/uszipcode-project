@@ -9,6 +9,9 @@ wrong one: the next column of the table, last year's file, or values one row off
 the right type and size. A second source can.
 
 A history Field is compared in its latest year: a Reference has one value per ZIP.
+
+Where the second source has no value for a Field but a limit (a point for the edge of a box), the
+value here must be on the right side of it.
 """
 
 import dataclasses
@@ -20,6 +23,7 @@ from .crawl import check_downloads, check_rows, read_meta, read_output
 
 CACHE_PREFIX = "verify-"
 MAX_LISTED = 5
+AT_MOST, AT_LEAST = "at most", "at least"  # the value here, compared with a limit there
 
 
 @dataclasses.dataclass(frozen=True)
@@ -31,6 +35,7 @@ class Result:
     compared: int  # ZIPs with a value here or there
     differences: tuple[tuple, ...]  # (zipcode, value here, value there) of those that do not agree, the largest first
     min_agreement: float
+    limit: str = ""  # AT_MOST or AT_LEAST where the value there is a limit, not the value
 
     @property
     def agreement(self) -> float:
@@ -41,9 +46,17 @@ class Result:
         return self.agreement >= self.min_agreement
 
 
-def agree(here, there, tolerance: float) -> bool:
+def limit_of(reference: Reference, name: str) -> str:
+    """``AT_MOST`` or ``AT_LEAST`` if the Reference has a limit for this Field, "" if it has the value itself."""
+    return AT_MOST if name in reference.at_most else AT_LEAST if name in reference.at_least else ""
+
+
+def agree(here, there, tolerance: float, limit: str = "") -> bool:
+    """Whether the value here fits the value there: the same within ``tolerance``, or on the right side of a limit."""
     if here is None or there is None:
         return False
+    if limit:
+        return here <= there if limit == AT_MOST else here >= there
     return here == there or (tolerance > 0 and abs(here - there) <= tolerance * abs(there))
 
 
@@ -55,10 +68,10 @@ def _size(difference: tuple) -> tuple:
     return 1, -abs(here - there) / (abs(there) or 1), zipcode
 
 
-def compare(here: Mapping, there: Mapping, tolerance: float) -> tuple[int, tuple]:
+def compare(here: Mapping, there: Mapping, tolerance: float, limit: str = "") -> tuple[int, tuple]:
     """``(ZIPs compared, differences)`` of two ``{zipcode: value}``; a ZIP without a value on both sides is left out."""
     zipcodes = [z for z in here.keys() | there.keys() if not (here.get(z) is None and there.get(z) is None)]
-    different = ((z, here.get(z), there.get(z)) for z in zipcodes if not agree(here.get(z), there.get(z), tolerance))
+    different = ((z, here.get(z), there.get(z)) for z in zipcodes if not agree(here.get(z), there.get(z), tolerance, limit))
     return len(zipcodes), tuple(sorted(different, key=_size))
 
 
@@ -95,9 +108,10 @@ def verify(reference: Reference, fields: Sequence[Field], history_fields: Sequen
         catalog = catalogs[crawler.history]
         here, year = _output_values(crawler, catalog, paths.crawler_out_dir)
         for name in names:
-            compared, differences = compare(here[name], there[name], reference.tolerance)
+            limit = limit_of(reference, name)
+            compared, differences = compare(here[name], there[name], reference.tolerance, limit)
             column = "%s, %d" % (history_column(catalog[name]), year) if crawler.history else name
-            results.append(Result(column, crawler.name, compared, differences, reference.min_agreement))
+            results.append(Result(column, crawler.name, compared, differences, reference.min_agreement, limit))
     return results
 
 
@@ -115,9 +129,10 @@ def describe(reference: Reference, results: Sequence[Result]) -> str:
     within = " within %g%%" % (100 * reference.tolerance) if reference.tolerance else ""
     lines = []
     for r in results:
-        lines.append("%-6s %s (%s): %s of %s ZIPs agree%s, %s; needed: %s" % (
+        fit = "are %s the value there" % r.limit if r.limit else "agree" + within
+        lines.append("%-6s %s (%s): %s of %s ZIPs %s, %s; needed: %s" % (
             "OK" if r.passed else "FAILED", r.column, r.crawler, format(r.compared - len(r.differences), ","),
-            format(r.compared, ","), within, _percent(r.agreement), _percent(r.min_agreement)))
+            format(r.compared, ","), fit, _percent(r.agreement), _percent(r.min_agreement)))
         if r.differences:
             lines.append("       largest differences, here / there: " + "; ".join(
                 "%s %s / %s" % (z, _value(here), _value(there)) for z, here, there in r.differences[:MAX_LISTED]))

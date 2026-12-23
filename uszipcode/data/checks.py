@@ -231,6 +231,11 @@ def _check_references(references: Sequence[Reference], crawlers: Sequence[Crawle
         if not (r.values and r.downloads and 0 <= r.tolerance < 1 and 0 < r.min_agreement <= 1):
             problems.append("[V3] Reference %r needs values, downloads, a tolerance from 0 to below 1 and a min_agreement above 0 up to 1."
                             % r.name)
+        limits = (*r.at_most, *r.at_least)
+        for name in dict.fromkeys(limits):
+            if name not in r.values or limits.count(name) > 1:
+                problems.append("[V3] Reference %r names a limit (at_most, at_least) for %r: a limit is for a Field of its values, "
+                                "and a Field has one." % (r.name, name))
         problems += _check_downloads("Reference %r" % r.name, r.downloads)
     return problems
 

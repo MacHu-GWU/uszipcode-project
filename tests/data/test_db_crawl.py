@@ -162,6 +162,11 @@ def test_history_rules(rows, text):
     assert text in str(e.value)
 
 
+def _read(path) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
 def _parse_ok(files):
     yield "10001", {"n": 1, "x": 0.5, "s": "a"}
     yield "20037", {"n": 2, "x": None, "s": "b"}
@@ -198,6 +203,19 @@ def test_run_crawler_writes_output_and_keeps_it_on_failure(tmp_path, monkeypatch
     with open(csv_path, "rb") as fh:
         assert fh.read() == good
     assert len(opener.calls) == 1  # the failed runs used the cache
+
+    # nothing changed at the source: the parser does not run again (this one would crash)
+    summary = run_crawler(_crawler(_parse_crash), FIELDS, paths, refresh=True)
+    assert (summary["ran"], summary["requests"], summary["rows"]) == (False, 1, 2) and len(opener.calls) == 1
+    assert _read(csv_path) == good
+    # ... unless a Field has another type now, or the file did change
+    with pytest.raises(ContractError):
+        run_crawler(_crawler(_parse_crash), [Field("n", float, "a count", extract=_get("n"))] + FIELDS[1:], paths, refresh=True)
+    opener.etag = '"new"'
+    with pytest.raises(ContractError):
+        run_crawler(_crawler(_parse_crash), FIELDS, paths, refresh=True)
+    assert len(opener.calls) == 2 and _read(csv_path) == good
+    assert run_crawler(_crawler(_parse_ok), FIELDS, paths, refresh=True)["ran"]  # the output is older than the file
 
     # same cache, same output bytes (no run timestamp in the files)
     json_path = os.path.join(paths.crawler_out_dir, "src.json")

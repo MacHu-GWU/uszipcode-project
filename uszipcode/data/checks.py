@@ -7,7 +7,7 @@ The checks that tie the Field catalog, the crawlers and ``mise.toml`` together.
 problem is one sentence ``[ID] what is wrong: how to fix it``. Importing a module
 validates nothing; ``check``, ``crawl`` and ``build`` call ``require_valid()`` first.
 
-Rules: F1-F11 Fields, C1-C8 crawlers, K1-K5 claims (every Field claimed exactly
+Rules: F1-F11 Fields, C1-C9 crawlers, K1-K5 claims (every Field claimed exactly
 once, or derived from earlier Fields), M0-M2 mise tasks (every crawler has
 ``crawler-<name>`` and vice versa), L1 (every module of ``fields/`` and
 ``crawlers/`` is listed in its ``MODULES``).
@@ -46,6 +46,17 @@ def task_block(name: str) -> str:
 def owners(crawlers: Sequence[Crawler]) -> dict[str, str]:
     """Field name -> name of the crawler that claims it."""
     return {f: c.name for c in crawlers for f in c.fields}
+
+
+def crawlers_of(name: str, fields: Sequence[Field], crawlers: Sequence[Crawler]) -> list[Crawler]:
+    """
+    The crawlers behind a name: the crawler itself, or those that fill a Field. A Field may have a history
+    with the same name, and a derived Field has the crawlers of its inputs.
+    """
+    found = [c for c in crawlers if c.name == name or name in c.fields]
+    for source in (i for f in fields if f.name == name for i in f.inputs):
+        found += [c for c in crawlers_of(source, fields, crawlers) if c not in found]
+    return found
 
 
 def _did_you_mean(word: str, options: Iterable[str]) -> str:
@@ -147,6 +158,12 @@ def _check_crawlers(crawlers: Sequence[Crawler]) -> list[str]:
                 if not (s.file or "").startswith("~/"):
                     problems.append("[C7] Crawler %r: the Secret file %r must be in the home folder (start with ~/)." % (c.name, s.file))
             url_users[d.url].append(c)
+        for e in c.editions:
+            if not any(d.url.startswith(e.url_of(e.year)) for d in c.downloads):
+                problems.append("[C9] Crawler %r: no download is the edition %d of %r (%s): give the edition and the download the same year and URL."
+                                % (c.name, e.year, e.name, e.url_of(e.year)))
+            if e.url_of(e.year) == e.url_of(e.year + 1):
+                problems.append("[C9] Crawler %r: the URL of %r is the same for every year: write {year} or {yy:02d} in it." % (c.name, e.name))
     for url, users in url_users.items():
         names = sorted({c.name for c in users})
         # a history crawler cannot claim Fields of the main table, so it may download a file of one other crawler too

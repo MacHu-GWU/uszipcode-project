@@ -17,7 +17,7 @@ if a module crosses these lines.
 
 | Where | What | Rule |
 |---|---|---|
-| `uszipcode/data/*.py` | **the functionality**: [`core`](core.py), [`checks`](checks.py), [`fetch`](fetch.py), [`crawl`](crawl.py), [`build`](build.py), [`cli`](cli.py) | knows no data source and no column; only `fetch.py` opens a URL |
+| `uszipcode/data/*.py` | **the functionality**: [`core`](core.py), [`checks`](checks.py), [`fetch`](fetch.py), [`updates`](updates.py), [`crawl`](crawl.py), [`build`](build.py), [`cli`](cli.py) | knows no data source and no column; only `fetch.py` opens a URL |
 | [`crawlers/`](crawlers) | **one module per data source**; [`__init__.py`](crawlers/__init__.py) holds `CRAWLERS`, the registry | downloads and parses; claims Fields by their modules; cannot open a URL and never reads a value |
 | [`fields/`](fields) | **one module per Field or per group of Fields**; [`__init__.py`](fields/__init__.py) holds `FIELDS`, the catalog | says what the column is and how to read it from a source row; imports only `core` |
 | [`fields/history/`](fields/history) | the same for the history Fields; [`__init__.py`](fields/history/__init__.py) holds `HISTORY_FIELDS` | the same rules |
@@ -33,6 +33,7 @@ if a module crosses these lines.
 | **Validator** | what a correct column of a Field looks like: the lowest and the highest value, and how many rows have one. `crawl` applies it before it writes (rules D8 and D9), so a source that changed its unit, its special codes or its coverage stops the run. Optional: `land_area_in_sqmi` and `median_household_income` have one so far |
 | **Source row** | one row of a data source under its own column names, e.g. `{"P1_001N": "32612"}` |
 | **Crawler** | a name, the Fields it claims, the files it downloads and a pure `parse()` that yields `(zipcode, source row)`. Every Field is claimed by exactly one crawler |
+| **Edition** | a source that puts every year under its own URL: its name, the year in use and the URL with `{year}` in it. `pipeline-updates` asks for the years after the one in use |
 | **Derived Field** | a Field with `inputs`: other Fields earlier in the catalog. No crawler claims it; `build` computes it after the join (e.g. `population_density`) |
 | **History Field** | a Field of the second catalog, `HISTORY_FIELDS`, claimed by a history crawler (`history=True`). A history crawler has one row per ZIP and year, and adds a `year` column to its source rows. In the database a history Field `x` is one column, `x_by_year`: the values of the ZIP by year, as JSON |
 | **Compressed Field** | a `str` Field with `compressed=True` (the boundary): text in the crawler output, a zlib BLOB in the database |
@@ -93,15 +94,16 @@ mise run pipeline-setup
 |---|---|
 | `mise run pipeline-check` | checks the catalog, the claims and the tasks; prints the catalog |
 | `mise run crawler-<name>` | runs one crawler, e.g. `mise run crawler-census-dhc` (cached download) |
-| `mise run crawler-<name> -- --refresh` | downloads that crawler's files again (at most once per 24 h; add `--force` to override) |
+| `mise run crawler-<name> -- --refresh` | asks the servers first, and downloads and runs only if a file changed (see [Politeness](#politeness)); add `--force` to download everything again |
+| `mise run pipeline-updates` | asks the sources whether there is something new: a later edition or a changed file. It downloads nothing and needs no key; `-- NAME` asks for one crawler or Field (see [Update the data](#update-the-data)) |
 | `mise run crawl-all` | runs every crawler, one after another, and stops at the first failure |
 | `mise run pipeline-build` | builds the database for the demo PK set |
 | `mise run pipeline-build -- --pk-set full` | builds it for all 42,730 ZIPs (or `--pk-set path/to/pks.csv`; the file may not be named `demo.csv` or `full.csv`) |
 | `mise run pipeline-test` | runs the offline tests (no network) |
 
 Without mise, `pip install -e ".[data]"` installs pytest (with the library and its requirements), and the
-same commands are `python -m uszipcode.data check | crawl NAME | crawl --all | build`, run from the
-repository root. Exit codes: 0 success, 2 registry / contract / PK-set problems, 1 download
+same commands are `python -m uszipcode.data check | crawl NAME | crawl --all | updates [NAME] | build`, run from
+the repository root. Exit codes: 0 success, 2 registry / contract / PK-set problems, 1 download
 and file problems. Expected errors print one message without a traceback.
 
 Five crawlers need a free key, so `crawl-all` needs both keys:
@@ -277,8 +279,11 @@ Enforced in [`fetch.py`](fetch.py), the only module that opens a URL; crawlers c
   another host, the request goes on without it.
 - The body must start with the declared magic bytes (`PK\x03\x04` for a zip, `[[` for the Census API),
   so an HTML error page is never cached. A failed download keeps the previous file.
-- `--refresh` is refused if the crawler downloaded less than 24 h ago (`--force` overrides). There is
-  no loop, schedule or watch mode.
+- `--refresh` asks first (HTTP `HEAD`) and downloads a file again only if its ETag or date is another one than
+  at the last download. When nothing changed, the crawler does not run again and its output stays. The Census API
+  and HUD give neither, so `--refresh` downloads their files again, at most once per 24 h.
+  `--force` downloads everything without asking. There is no loop, schedule or watch mode.
+- `pipeline-updates` makes only `HEAD` requests, one per URL and 0.5 s apart, and never sends a key.
 
 ## Checks
 
@@ -288,7 +293,7 @@ with how to fix it:
 | IDs | Checks |
 |---|---|
 | F1-F11 | Field names are snake_case, `zipcode` (and `year` for a history Field) is reserved, no duplicates, dtype is `int`/`float`/`str`, a description is given, an `extract` is given, the database fits SQLite's 2,000 columns (F7); only a `str` Field of `FIELDS` is compressed (F8); no history column `<field>_by_year` has the name of a Field (F9); no history Field is marked `simple` (F10); the limits of a validator belong to an `int` or `float` Field and allow at least one value, and a derived Field expects no number of values (F11) |
-| C1-C8 | crawler names are kebab-case and unique; a crawler claims Fields and declares 1 to 100 downloads; filenames are safe and unique; URLs are `https://` and hold no key; a Secret is well formed; no URL is downloaded by two crawlers, except that a history crawler may download a file of one other crawler too (it cannot claim Fields of the main table, so `irs-soi` and `irs-soi-history` both read the latest IRS file) |
+| C1-C9 | crawler names are kebab-case and unique; a crawler claims Fields and declares 1 to 100 downloads; filenames are safe and unique; URLs are `https://` and hold no key; a Secret is well formed; no URL is downloaded by two crawlers, except that a history crawler may download a file of one other crawler too (it cannot claim Fields of the main table, so `irs-soi` and `irs-soi-history` both read the latest IRS file) (C8); the year of an Edition is the one its crawler downloads (C9) |
 | K1-K5 | every claim names a Field of the catalog (with "did you mean"; history crawlers claim from `HISTORY_FIELDS`), no Field is claimed twice, **no Field is left unclaimed** unless it is derived; a derived Field is claimed by no crawler (K4) and derives only from Fields before it in `FIELDS` (K5) |
 | M0-M2 | `mise.toml` is valid, every crawler has its `crawler-<name>` task (the check prints the block to add), no task points to a missing crawler |
 | L1 | (`check` only) every module of `fields/` and `crawlers/` is listed in its package's `MODULES` |
@@ -423,6 +428,41 @@ The 17 ZCTAs in the 2025 Gazetteer but not in the 2020 DHC are in the island are
 The registry is not tied to these numbers: the tests build fake registries of 1 PK / 1 Field /
 1 crawler, 3 / 5 / 2, 30 / 10 / 4, 300 / 64 / 8 and 5 / 300 / 3 and run check, crawl, build and refresh on each.
 
+## Update the data
+
+Nothing runs by itself. Once a quarter, ask what is new:
+
+```
+mise run pipeline-updates
+```
+
+It takes about 40 seconds for all crawlers, downloads nothing and needs no key. For one crawler or one Field, add its
+name: `mise run pipeline-updates -- median_household_income`.
+
+| It says | It means | What to do |
+|---|---|---|
+| `NEW` | a later edition is published under its own URL | set the new year in the crawler (table below), then `mise run crawler-<name>` |
+| `CHANGED` | the file in use was replaced at the same URL | `mise run crawler-<name> -- --refresh` |
+| `GONE` | the file in use is no longer at its URL | find where the source moved, and change the URL in the crawler |
+| `NO ANSWER` | a server did not answer; the exit code is 1 | run it again later |
+| `latest`, `same` | nothing new | nothing |
+| `unknown` | the server gives no date (Census API, HUD), so a replaced file cannot be seen | Census API: nothing, unless the Census Bureau announces a correction of that year. HUD publishes every quarter at the same URL: `mise run crawler-zip-basics -- --refresh` |
+| `not here` | not downloaded on this computer yet | nothing: the first run of the crawler gets it |
+
+The year of a source is one constant at the top of its crawler; the URLs and the file names follow from it:
+
+| Source | Constant | The last editions and the dates of their files |
+|---|---|---|
+| Census Gazetteer (points and areas of ZCTAs and counties) | `GAZETTEER_YEAR` in [`zip_basics.py`](crawlers/zip_basics.py) | 2024: 2024-08-30, 2025: 2025-09-10, 2026: 2026-09-08 |
+| Census ZIP Code Business Patterns | `ZBP_YEAR` in [`zip_basics.py`](crawlers/zip_basics.py) | 2022: 2024-06-27, 2023: 2025-06-26 |
+| ACS 5-year | `YEAR` in [`census_acs5.py`](crawlers/census_acs5.py) **and** `LAST_YEAR` in [`census_acs5_history.py`](crawlers/census_acs5_history.py) | 2024: planned for 2026-01-29 ([schedule](https://www.census.gov/programs-surveys/acs/news/data-releases/2024/release-schedule.html)) |
+| IRS SOI | `YEAR` in [`irs_soi.py`](crawlers/irs_soi.py) **and** `LAST_YEAR` in [`irs_soi_history.py`](crawlers/irs_soi_history.py) | 2021: 2024-02-27, 2022: 2025-02-14, 2023: 2026-10-28 |
+| Census TIGER/Line (529 MB) | `TIGER_YEAR` in [`zcta_geometry.py`](crawlers/zcta_geometry.py) | 2025: 2025-09-23, 2026: 2026-10-07 |
+
+A test fails if only one of two paired constants is changed. The crawler checks the new file before it replaces the
+old output (rules D1-D9): a renamed column, another unit or half a file stops it. Then
+`mise run pipeline-build` puts the new values into the database.
+
 ## Add a column
 
 **From a source that already has a crawler** (for example, another DHC variable):
@@ -450,7 +490,8 @@ history crawler, whose `parse()` puts the `year` in each source row (copy
 
 **From a new source:**
 
-1. Add `crawlers/<name>.py` (copy [`census_dhc.py`](crawlers/census_dhc.py)): downloads, `parse()`, `CRAWLER`.
+1. Add `crawlers/<name>.py` (copy [`irs_soi.py`](crawlers/irs_soi.py)): downloads, `parse()`, `CRAWLER`, and an
+   `Edition` if the source publishes a new file every year.
 2. List it in `MODULES` in [`crawlers/__init__.py`](crawlers/__init__.py).
 3. Run `mise run pipeline-check` and add the task block it prints to `mise.toml`.
 4. Add a parser test with a few real rows (see [`test_db_crawlers.py`](../../tests/data/test_db_crawlers.py)).
@@ -463,7 +504,7 @@ Taken as defaults while the maintainer reviews; the maintainer's branch has the 
 
 | # | Question | Decision | Status |
 |---|---|---|---|
-| 1 | Does `crawler-<name>` download again? | No: it reuses the cache and parses again; `-- --refresh` downloads again, at most once per 24 h | done |
+| 1 | Does `crawler-<name>` download again? | No: it reuses the cache and parses again; `-- --refresh` asks the servers first and downloads and runs only what changed (see [Politeness](#politeness)) | done |
 | 2 | How are distributions stored? | One Field per number, generated by `field_group` in one module | done: the 21 distributions of the research, 256 columns |
 | 3 | How is history stored? | The main table holds the latest year; history goes to a separate table. 256 numbers over 14 years would be 3,584 columns, and SQLite allows 2,000 | replaced by the maintainer's decision below: the crawler outputs keep one row per (zipcode, year), and `build` folds them into one JSON column per history Field of the main table. ACS 2011-2024, the censuses 2000-2020 and the IRS tax years 2011-2023 are in it |
 | 4 | Where does the full database go? | A GitHub release asset, as in 2.x; git has only the demo. `zipcode_universe.csv` goes with it (git has its summary) | not published; waits for the Fields |

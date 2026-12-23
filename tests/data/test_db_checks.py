@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 
 """
-The checks: every rule F1-F11, C1-C8, K1-K5 and M0-M2 fails on its own example,
+The checks: every rule F1-F11, C1-C9, K1-K5 and M0-M2 fails on its own example,
 and the real registry passes.
 """
 
@@ -12,7 +12,7 @@ import pytest
 from uszipcode.data import crawlers, fields
 from uszipcode.data.checks import require_valid, task_command, validate
 from uszipcode.data.cli import main
-from uszipcode.data.core import Crawler, Download, Field, Paths, RegistryError, Secret, Validator, column
+from uszipcode.data.core import Crawler, Download, Edition, Field, Paths, RegistryError, Secret, Validator, column
 from uszipcode.data.crawlers import CRAWLERS
 from uszipcode.data.fields import FIELDS, history
 from uszipcode.data.fields.history import HISTORY_FIELDS
@@ -138,6 +138,13 @@ CASES = [
     ("C8", "URL https://data.test/a.csv is downloaded by both 'src-a' and 'src-b': one source, one crawler.", BASE_FIELDS,
      [_crawler(fields=("a",), downloads=(_download("a.csv"),)),
       _crawler("src-b", fields=("b",), downloads=(_download("a.csv"),))], None),
+    ("C9", "Crawler 'src-a': no download is the edition 2026 of 'A' (https://data.test/2026/a.csv): give the edition "
+           "and the download the same year and URL.", BASE_FIELDS,
+     [dataclasses.replace(_crawler(downloads=(_download("a.csv", "https://data.test/2025/a.csv"),)),
+                          editions=(Edition("A", 2026, "https://data.test/{year}/a.csv"),))], None),
+    ("C9", "Crawler 'src-a': the URL of 'A' is the same for every year: write {year} or {yy:02d} in it.", BASE_FIELDS,
+     [dataclasses.replace(_crawler(downloads=(_download("a.csv"),)),
+                          editions=(Edition("A", 2026, "https://data.test/a.csv"),))], None),
     ("K1", "Crawler 'src-a' claims 'populaton', which is not in FIELDS (did you mean 'population'?)",
      (_field("population"),), [_crawler(fields=("populaton", "population"))], None),
     ("K2", "Field 'a' is claimed 2 times (src-a, src-b): exactly one crawler may claim it.", BASE_FIELDS,

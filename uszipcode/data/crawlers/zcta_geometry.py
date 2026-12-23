@@ -23,11 +23,13 @@ import struct
 import sys
 import zipfile
 
-from ..core import Crawler, Download, field_names
+from ..core import Crawler, Download, Edition, field_names
 from ..fields import bounds, polygon
 
-TIGER_URL = "https://www2.census.gov/geo/tiger/TIGER2025/ZCTA520/tl_2025_us_zcta520.zip"
-TIGER_FILENAME = "tl_2025_us_zcta520.zip"
+TIGER_YEAR = 2025
+TIGER = Edition("Census TIGER/Line, ZCTA file", TIGER_YEAR,
+                "https://www2.census.gov/geo/tiger/TIGER{year}/ZCTA520/tl_{year}_us_zcta520.zip")
+TIGER_FILENAME = "tl_%d_us_zcta520.zip" % TIGER_YEAR
 CB_URL = "https://www2.census.gov/geo/tiger/GENZ2020/shp/cb_2020_us_zcta520_500k.zip"
 CB_FILENAME = "cb_2020_us_zcta520_500k.zip"
 
@@ -200,9 +202,10 @@ CRAWLER = Crawler(
     name="zcta-geometry",
     fields=field_names(bounds, polygon),
     downloads=(
-        Download(TIGER_FILENAME, TIGER_URL, magic=b"PK\x03\x04"),
+        Download(TIGER_FILENAME, TIGER.url_of(TIGER_YEAR), magic=b"PK\x03\x04"),
         Download(CB_FILENAME, CB_URL, magic=b"PK\x03\x04"),
     ),
     parse=parse,
     description="Census TIGER/Line and cartographic ZCTA boundaries -> bounding box, polygon",
+    editions=(TIGER,),
 )

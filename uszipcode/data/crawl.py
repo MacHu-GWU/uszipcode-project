@@ -262,22 +262,39 @@ def check_downloads(crawler: Crawler, meta: dict, out_dir: str) -> None:
                             % (output_paths(crawler, out_dir)[0], crawler.name, ", ".join(changed), crawler.name))
 
 
+def _claims(crawler: Crawler, catalog: dict[str, Field]) -> list[dict]:
+    return [{"name": n, "dtype": catalog[n].dtype.__name__} for n in crawler.fields]
+
+
+def _is_current(crawler: Crawler, catalog: dict[str, Field], downloads: dict, out_dir: str) -> bool:
+    """Whether the output on disk was made from these very downloads, for the Fields claimed now."""
+    if not all(os.path.exists(p) for p in output_paths(crawler, out_dir)):
+        return False
+    meta = read_meta(crawler, out_dir)
+    return meta.get("downloads") == downloads and meta.get("fields") == _claims(crawler, catalog)
+
+
 def run_crawler(crawler: Crawler, fields: Sequence[Field], paths: Paths,
                 refresh: bool = False, force: bool = False) -> dict:
-    """Fetch, parse, check and write one crawler. Returns a summary for the CLI."""
+    """
+    Fetch, parse, check and write one crawler. Returns a summary for the CLI. With ``refresh``, a crawler
+    whose files did not change at the source is not run again: its output stays.
+    """
     catalog = {f.name: f for f in fields}
     files, requests = fetch.fetch_all(crawler, paths.cache_dir, refresh=refresh, force=force)
+    downloads = fetch.manifest_entries(crawler, paths.cache_dir)
+    summary = {"crawler": crawler.name, "requests": requests, "files": len(files), "ran": True,
+               "fetched": sorted({e.get("fetched_at_utc", "")[:10] for e in downloads.values()})}
+    if refresh and not force and _is_current(crawler, catalog, downloads, paths.crawler_out_dir):
+        meta = read_meta(crawler, paths.crawler_out_dir)
+        return dict(summary, ran=False, rows=meta["rows"], skipped_keys=meta["skipped_keys"],
+                    path=output_paths(crawler, paths.crawler_out_dir)[0])
     try:
         records, stats = check_rows(crawler, catalog, crawler.parse(files))
     except PipelineError:
         raise
     except Exception as e:  # a parser bug or a changed source format
         raise ContractError("crawler %r: parse() failed: %s: %s" % (crawler.name, type(e).__name__, e)) from e
-    downloads = fetch.manifest_entries(crawler, paths.cache_dir)
-    meta = dict(stats, crawler=crawler.name,
-                fields=[{"name": n, "dtype": catalog[n].dtype.__name__} for n in crawler.fields],
-                downloads=downloads)
+    meta = dict(stats, crawler=crawler.name, fields=_claims(crawler, catalog), downloads=downloads)
     path = write_output(crawler, records, meta, paths.crawler_out_dir)
-    return {"crawler": crawler.name, "requests": requests, "files": len(files), "rows": stats["rows"],
-            "skipped_keys": stats["skipped_keys"], "path": path,
-            "fetched": sorted({e.get("fetched_at_utc", "")[:10] for e in downloads.values()})}
+    return dict(summary, rows=stats["rows"], skipped_keys=stats["skipped_keys"], path=path)

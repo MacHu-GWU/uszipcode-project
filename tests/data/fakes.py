@@ -31,12 +31,13 @@ def for_samples(fields) -> list[Field]:
 
 
 class _Response:
-    def __init__(self, body: bytes, reset: bool = False, offset: int = 0, short: bool = False, etag: str = ETAG):
-        """``offset`` > 0: a 206 response with the body from that byte on."""
+    def __init__(self, body: bytes, reset: bool = False, offset: int = 0, short: bool = False, etag: str | None = ETAG):
+        """``offset`` > 0: a 206 response with the body from that byte on. ``etag`` None: no ETag and no date either."""
         self._body, self._pos, self._reset, self._short = body[offset:], 0, reset, short
         self.status = 206 if offset else 200
-        self.headers = {"Last-Modified": "Thu, 01 Oct 2026 00:00:00 GMT", "ETag": etag,
-                        "Content-Length": str(len(self._body))}
+        self.headers = {"Content-Length": str(len(self._body))}
+        if etag is not None:
+            self.headers.update({"Last-Modified": "Thu, 01 Oct 2026 00:00:00 GMT", "ETag": etag})
         if offset:
             self.headers["Content-Range"] = "bytes %d-%d/%d" % (offset, len(body) - 1, len(body))
 
@@ -75,15 +76,18 @@ class FakeOpener:
     closes without an error), ``("urlerror", text)`` or ``"ok"``.
     A public URL in ``ranged`` answers a ``Range`` request whose ``If-Range`` matches
     ``etag`` (the ETag of every response) with the rest of the body (206); every other
-    request gets the whole body (200).
+    request gets the whole body (200). A public URL in ``silent`` gets no ETag and no date.
+    ``calls`` are the downloads; the URLs of the ``HEAD`` requests are in ``asked``.
     """
 
     def __init__(self, served: dict[str, bytes], script: dict[str, list] | None = None):
         self.served = served
         self.script = {url: list(actions) for url, actions in (script or {}).items()}
         self.ranged = set()
+        self.silent = set()
         self.etag = ETAG
         self.calls = []  # (full url, {header: value}, timeout)
+        self.asked = []
 
     def _offset(self, public: str, headers: dict) -> int:
         asked = headers.get("Range", "")
@@ -98,21 +102,26 @@ class FakeOpener:
     def __call__(self, request, timeout=None):
         url = request.full_url
         headers = dict(request.header_items())
-        self.calls.append((url, headers, timeout))
+        head = request.get_method() == "HEAD"
+        if head:
+            self.asked.append(url)
+        else:
+            self.calls.append((url, headers, timeout))
         public = self._match(url)
         if public is None:
             raise http_error(url, 404)
         actions = self.script.get(public)
         action = actions.pop(0) if actions else "ok"
         offset = self._offset(public, headers)
+        etag = None if public in self.silent else self.etag
         if action in ("reset", "short"):
             return _Response(self.served[public], reset=action == "reset", short=action == "short", offset=offset,
-                             etag=self.etag)
+                             etag=etag)
         if isinstance(action, tuple) and action[0] == "http":
             raise http_error(url, *action[1:])
         if isinstance(action, tuple) and action[0] == "urlerror":
             raise urllib.error.URLError(action[1] % {"url": url})
-        return _Response(self.served[public], offset=offset, etag=self.etag)
+        return _Response(b"" if head else self.served[public], offset=offset, etag=etag)
 
     @property
     def urls(self) -> list[str]:

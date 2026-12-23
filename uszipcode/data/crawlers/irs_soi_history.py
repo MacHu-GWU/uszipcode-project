@@ -13,12 +13,12 @@ The file of the latest year is also the download of ``irs-soi``. A history crawl
 cannot claim the Fields of the main table, so the two crawlers each download that
 one file (the exception of rule C8).
 
-``LAST_YEAR`` should follow ``irs_soi.YEAR``.
+``LAST_YEAR`` must follow ``irs_soi.YEAR`` (a test compares them).
 """
 
 import csv
 
-from ..core import Crawler, Download, field_names
+from ..core import Crawler, Download, Edition, field_names
 from ..fields.history import tax_returns, people_on_tax_returns, average_income_per_return
 
 FIRST_YEAR, LAST_YEAR = 2011, 2023
@@ -49,4 +49,5 @@ CRAWLER = Crawler(
     description="IRS SOI ZIP Code Data, tax years %d-%d -> tax returns, their people and average income by year"
                 % (FIRST_YEAR, LAST_YEAR),
     history=True,
+    editions=(Edition("IRS SOI ZIP Code Data", LAST_YEAR, URL),),
 )

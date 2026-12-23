@@ -16,8 +16,10 @@ Politeness rules, enforced here for every crawler:
   sent whole again); an attempt that brought new bytes is not counted as a failure;
 - a body shorter than its ``Content-Length`` is a dropped connection, never a file;
 - the body must start with ``Download.magic``, so an HTML error page is never cached;
-- ``--refresh`` downloads again at most once per ``REFRESH_COOLDOWN_H`` hours
-  (``--force`` overrides); there is no loop, schedule or watch mode.
+- ``--refresh`` asks the server first (HTTP ``HEAD``) and downloads a file again only if
+  its ETag or date is another one than at the last download. A file whose server gives
+  neither is downloaded again at most once per ``REFRESH_COOLDOWN_H`` hours. ``--force``
+  downloads everything without asking; there is no loop, schedule or watch mode.
 
 Secrets are added to the in-memory request only, and a bearer token is not sent on
 to another host when the server redirects. Messages and the manifest show the
@@ -38,7 +40,10 @@ from .core import Crawler, Download, DownloadError, Secret
 
 USER_AGENT = "uszipcode-data-pipeline (+https://github.com/MacHu-GWU/uszipcode-project)"
 REQUEST_INTERVAL_S = 2
+ASK_INTERVAL_S = 0.5  # before a question without a body (HEAD)
 TIMEOUT_S = 300
+ASK_TIMEOUT_S = 60
+ASK_ATTEMPTS = 3
 ATTEMPTS = 5  # failed attempts in a row that bring no new bytes
 MAX_REQUESTS = 30  # requests per file in all, resumed ones included
 BACKOFF_S = (5, 15, 45, 90)  # waits after failures 1..4
@@ -55,10 +60,15 @@ def _origin(url: str) -> tuple[str, str]:
 
 
 class _Redirects(urllib.request.HTTPRedirectHandler):
-    """Follow redirects as urllib does, but keep the ``Authorization`` header for the host it was meant for."""
+    """
+    Follow redirects as urllib does, but keep the ``Authorization`` header for the host it was meant for,
+    and let a ``HEAD`` request stay one (before Python 3.13, urllib continues with ``GET``).
+    """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and req.get_method() == "HEAD":
+            new.method = "HEAD"
         if new is not None and _origin(newurl) != _origin(req.full_url):
             for name in [n for n in new.headers if n.lower() == "authorization"]:
                 del new.headers[name]
@@ -69,7 +79,15 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 urlopen = urllib.request.build_opener(_Redirects).open
 sleep = time.sleep
 
-_requested = False  # a download was tried in this process: the next one waits REQUEST_INTERVAL_S first
+_requested = False  # a request was made in this process: the next one waits first
+
+
+def _pace(interval: float) -> None:
+    """Wait ``interval`` seconds, except before the first request of this process."""
+    global _requested
+    if _requested:
+        sleep(interval)
+    _requested = True
 
 
 def utcnow() -> datetime.datetime:
@@ -247,36 +265,83 @@ def _download(crawler_name: str, d: Download, path: str) -> tuple[dict, int]:
         sleep(wait)
 
 
+def ask(url: str) -> dict | None:
+    """
+    What the server says about the file at ``url``, without downloading it (HTTP ``HEAD``): its
+    ``last_modified`` and ``etag``, each None if the server does not give it. None if there is no such file.
+    No secret is ever sent.
+    """
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method="HEAD")
+    for attempt in range(1, ASK_ATTEMPTS + 1):
+        _pace(ASK_INTERVAL_S)
+        retry_after = None
+        try:
+            with urlopen(request, timeout=ASK_TIMEOUT_S) as response:
+                return {"last_modified": response.headers.get("Last-Modified"), "etag": response.headers.get("ETag")}
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 410):
+                return None
+            error = "HTTP %d" % e.code
+            if not (e.code == 429 or 500 <= e.code < 600):
+                break
+            retry_after = e.headers.get("Retry-After") if e.headers else None
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
+            error = "%s: %s" % (type(e).__name__, e)
+        if attempt < ASK_ATTEMPTS:
+            sleep(_retry_wait(attempt, retry_after))
+    raise DownloadError("no answer about %s (%s)" % (url, error)) from None
+
+
+def says_if_changed(entry: dict) -> bool:
+    """Whether the server gave the file of this manifest entry an ETag or a date to compare later."""
+    return bool(entry.get("etag") or entry.get("last_modified"))
+
+
+def is_same(entry: dict, now: dict | None) -> bool:
+    """Whether ``now``, the answer of :func:`ask`, describes the file of this manifest entry."""
+    for key in ("etag", "last_modified"):  # an ETag is the more exact of the two
+        if now and entry.get(key) and now.get(key):
+            return entry[key] == now[key]
+    return False
+
+
+def _check_cooldown(crawler_name: str, d: Download, entry: dict) -> None:
+    fetched = _parse_time(entry["fetched_at_utc"])
+    age_h = (utcnow() - fetched).total_seconds() / 3600
+    if age_h < REFRESH_COOLDOWN_H:
+        raise DownloadError("%s: %s was downloaded %s (%.1f h ago), and its server does not say whether it changed; "
+                            "--refresh downloads such a file once per %d h; add --force to download anyway"
+                            % (crawler_name, d.filename, fetched.strftime(TIME_FORMAT), age_h, REFRESH_COOLDOWN_H))
+
+
 def fetch_all(crawler: Crawler, cache_dir: str, refresh: bool = False,
               force: bool = False) -> tuple[dict[str, str], int]:
     """
-    Make sure every declared download of ``crawler`` is in the cache.
+    Make sure every declared download of ``crawler`` is in the cache. ``refresh`` also downloads the
+    cached files again that changed at the source, or may have; with ``force``, all of them.
     Returns ``({filename: local path}, number of HTTP requests made)``.
     """
     folder = crawler_cache_dir(crawler, cache_dir)
     os.makedirs(folder, exist_ok=True)
     manifest = load_manifest(folder)
-    if refresh and not force:
-        times = [_parse_time(manifest[d.filename]["fetched_at_utc"]) for d in crawler.downloads
-                 if d.filename in manifest and manifest[d.filename].get("fetched_at_utc")]
-        if times:
-            newest = max(times)
-            age_h = (utcnow() - newest).total_seconds() / 3600
-            if age_h < REFRESH_COOLDOWN_H:
-                raise DownloadError("%s: last downloaded %s (%.1f h ago); --refresh is allowed once per %d h; add --force to download anyway"
-                                    % (crawler.name, newest.strftime(TIME_FORMAT), age_h, REFRESH_COOLDOWN_H))
-    global _requested
     files, requests = {}, 0
     for d in crawler.downloads:
         path = os.path.join(folder, d.filename)
         entry = manifest.get(d.filename)
-        cached = (not refresh and entry is not None and entry.get("url") == d.url
+        cached = (entry is not None and entry.get("url") == d.url
                   and os.path.isfile(path) and os.path.getsize(path) > 0
                   and entry.get("bytes") == os.path.getsize(path))
+        if cached and refresh:
+            if force:
+                cached = False
+            elif says_if_changed(entry):
+                cached = is_same(entry, ask(d.url))
+                requests += 1
+            else:
+                _check_cooldown(crawler.name, d, entry)
+                cached = False
         if not cached:
-            if _requested:
-                sleep(REQUEST_INTERVAL_S)
-            _requested = True
+            _pace(REQUEST_INTERVAL_S)
             entry, n = _download(crawler.name, d, path)
             requests += n
             manifest[d.filename] = entry

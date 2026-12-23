@@ -6,6 +6,7 @@ Command line of the database step (run from the repository root)::
     python -m uszipcode.data check
     python -m uszipcode.data crawl NAME [--refresh] [--force]
     python -m uszipcode.data crawl --all [--refresh] [--force]
+    python -m uszipcode.data updates [NAME ...]
     python -m uszipcode.data build [--pk-set demo|full|PATH]
 
 The mise tasks in ``mise.toml`` call these commands; ``mise run crawler-<name>``
@@ -22,7 +23,8 @@ import sys
 from collections.abc import Sequence
 
 from . import build as build_mod
-from .checks import describe, require_valid, unlisted_modules, validate
+from . import updates
+from .checks import crawlers_of, describe, require_valid, unlisted_modules, validate
 from .core import HISTORY_SUFFIX, Paths, PipelineError, RegistryError
 from .crawl import run_crawler
 
@@ -42,20 +44,31 @@ def _parser() -> argparse.ArgumentParser:
     c = sub.add_parser("crawl", help="run one crawler (or --all): download once, parse, write its output")
     c.add_argument("name", nargs="?", help="crawler name, e.g. census-dhc")
     c.add_argument("--all", action="store_true", help="run every crawler, one after another")
-    c.add_argument("--refresh", action="store_true", help="download the files again (at most once per 24 h)")
-    c.add_argument("--force", action="store_true", help="with --refresh: ignore the 24 h guard")
+    c.add_argument("--refresh", action="store_true",
+                   help="ask the servers first; download and run only if a file changed (or its server does not say)")
+    c.add_argument("--force", action="store_true", help="with --refresh: download everything again, without asking")
+    u = sub.add_parser("updates", help="ask the servers whether there is something new; downloads nothing")
+    u.add_argument("names", nargs="*", metavar="NAME", help="crawlers or Fields (default: every crawler)")
     b = sub.add_parser("build", help="join every crawler output onto a PK set")
     b.add_argument("--pk-set", default="demo", help="demo (default), full, or the path of a CSV with a zipcode column")
     return p
 
 
 def _crawl_line(s: dict) -> str:
+    if not s["ran"]:
+        return "%s: nothing changed at the source (%d request(s)), so nothing to run; %d rows stay in %s" % (
+            s["crawler"], s["requests"], s["rows"], _rel(s["path"]))
     if s["requests"]:
         how = "downloaded now, %d request(s)" % s["requests"]
     else:
-        how = "cached %s, 0 requests; add -- --refresh to download again" % ", ".join(s["fetched"])
+        how = "cached %s, 0 requests; add -- --refresh to look for changed files" % ", ".join(s["fetched"])
     return "%s: %d file(s) (%s), %d rows, %d skipped keys -> %s" % (
         s["crawler"], s["files"], how, s["rows"], s["skipped_keys"], _rel(s["path"]))
+
+
+def _unknown(what: str, name: str, options: Sequence[str]) -> str:
+    close = difflib.get_close_matches(name, options, n=1)
+    return "unknown %s %r%s" % (what, name, " (did you mean %r?)" % close[0] if close else "")
 
 
 def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
@@ -96,9 +109,8 @@ def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
             else:
                 by_name = {c.name: c for c in crawlers}
                 if args.name not in by_name:
-                    close = difflib.get_close_matches(args.name, list(by_name), n=1)
-                    hint = " (did you mean %r?)" % close[0] if close else ""
-                    print("unknown crawler %r%s; known: %s" % (args.name, hint, ", ".join(sorted(by_name))), file=sys.stderr)
+                    print("%s; known: %s" % (_unknown("crawler", args.name, list(by_name)), ", ".join(sorted(by_name))),
+                          file=sys.stderr)
                     return 2
                 selected = [by_name[args.name]]
             if args.force and not args.refresh:
@@ -108,6 +120,22 @@ def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
                                       refresh=args.refresh, force=args.force)
                 print(_crawl_line(summary), flush=True)
             return 0
+        if args.command == "updates":
+            require_valid(fields, crawlers, paths.mise_toml, history_fields)
+            selected = [] if args.names else list(crawlers)
+            for name in args.names:
+                found = crawlers_of(name, fields, crawlers)
+                if not found:
+                    names = [c.name for c in crawlers] + [f.name for f in (*fields, *history_fields)]
+                    print(_unknown("crawler or Field", name, names) + "; `check` lists them", file=sys.stderr)
+                    return 2
+                selected += [c for c in found if c not in selected]
+            ask, report = updates.ask_once(), []
+            for crawler in selected:
+                report.append((crawler, updates.find(crawler, paths.cache_dir, ask)))
+                print(updates.describe(*report[-1]), flush=True)
+            print(updates.summary(report))
+            return 1 if any(updates.NO_ANSWER in found for _, found in report) else 0
         if args.command == "build":
             coverage = build_mod.build(fields, crawlers, paths, pk_set=args.pk_set, history_fields=history_fields)
             print(build_mod.describe_coverage(coverage))

@@ -51,29 +51,31 @@ import sqlite3
 import zipfile
 
 from ..zipcodes import normalize_zip
-from ..core import Crawler, Download, field_names
+from ..core import Crawler, Download, Edition, field_names
 from ..keys import HUD_TOKEN
 from ..fields import (
     zipcode_type, major_city, state, county, county_fips, county_list, lat, lng, timezone, land_area_in_sqmi,
     water_area_in_sqmi,
 )
 
+#: the editions in use; ``updates`` says when the next one is published
+GAZETTEER_YEAR = 2025
+ZBP_YEAR = 2023
+
+GAZETTEER_FOLDER = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/{year}_Gazetteer/"
+ZCTAS = Edition("Census Gazetteer, ZCTA file", GAZETTEER_YEAR, GAZETTEER_FOLDER + "{year}_Gaz_zcta_national.zip")
+COUNTIES = Edition("Census Gazetteer, counties file", GAZETTEER_YEAR,
+                   GAZETTEER_FOLDER + "{year}_Gaz_counties_national.zip")
+ZBP = Edition("Census ZIP Code Business Patterns", ZBP_YEAR,
+              "https://www2.census.gov/programs-surveys/cbp/datasets/{year}/zbp{yy:02d}totals.zip")
+
 HUD_URL = "https://www.huduser.gov/hudapi/public/usps?type=2&query=All"
 HUD_FILENAME = "hud_zip_county_all.json"
-COUNTIES_URL = (
-    "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/"
-    "2025_Gazetteer/2025_Gaz_counties_national.zip"
-)
-COUNTIES_FILENAME = "2025_Gaz_counties_national.zip"
-ZBP_URL = "https://www2.census.gov/programs-surveys/cbp/datasets/2023/zbp23totals.zip"
-ZBP_FILENAME = "zbp23totals.zip"
+COUNTIES_FILENAME = "%d_Gaz_counties_national.zip" % GAZETTEER_YEAR
+ZBP_FILENAME = "zbp%02dtotals.zip" % (ZBP_YEAR % 100)
 V2_URL = "https://github.com/MacHu-GWU/uszipcode-project/releases/download/1.0.1.db/simple_db.sqlite"
 V2_FILENAME = "v2_simple_db.sqlite"
-ZCTA_URL = (
-    "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/"
-    "2025_Gazetteer/2025_Gaz_zcta_national.zip"
-)
-ZCTA_FILENAME = "2025_Gaz_zcta_national.zip"
+ZCTA_FILENAME = "%d_Gaz_zcta_national.zip" % GAZETTEER_YEAR
 BTS_URL = ("https://services.arcgis.com/xOi1kZaI0eWDREZv/ArcGIS/rest/services/NTAD_Time_Zones/FeatureServer/0/"
            "query?where=1%3D1&outFields=zone,utc&outSR=4326&f=geojson")
 BTS_FILENAME = "ntad_time_zones.geojson"
@@ -249,13 +251,14 @@ CRAWLER = Crawler(
                        land_area_in_sqmi, water_area_in_sqmi),
     downloads=(
         Download(HUD_FILENAME, HUD_URL, magic=b"{", secret=HUD_TOKEN),
-        Download(COUNTIES_FILENAME, COUNTIES_URL, magic=b"PK\x03\x04"),
-        Download(ZBP_FILENAME, ZBP_URL, magic=b"PK\x03\x04"),
+        Download(COUNTIES_FILENAME, COUNTIES.url_of(GAZETTEER_YEAR), magic=b"PK\x03\x04"),
+        Download(ZBP_FILENAME, ZBP.url_of(ZBP_YEAR), magic=b"PK\x03\x04"),
         Download(V2_FILENAME, V2_URL, magic=b"SQLite format 3\x00"),
-        Download(ZCTA_FILENAME, ZCTA_URL, magic=b"PK\x03\x04"),
+        Download(ZCTA_FILENAME, ZCTAS.url_of(GAZETTEER_YEAR), magic=b"PK\x03\x04"),
         Download(BTS_FILENAME, BTS_URL, magic=b"{"),
     ),
     parse=parse,
     description=("HUD-USPS crosswalk, Census Gazetteer ZCTAs and counties, Census ZBP, uszipcode 2.x, BTS time zones "
                  "-> ZIP type, city, state, counties, internal point, area, time zone"),
+    editions=(ZCTAS, COUNTIES, ZBP),
 )

@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 
 """
-crawl.py: the output contract (D1-D6), the crawler output files and run_crawler().
+crawl.py: the output contract (D1-D7; for D8 and D9 see test_db_validators.py), the crawler output
+files and run_crawler().
 """
 
 import os

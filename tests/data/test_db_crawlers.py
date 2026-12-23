@@ -27,11 +27,12 @@ from uszipcode.data.crawlers import (
 from uszipcode.data.fields import FIELDS
 from uszipcode.data.fields.history import HISTORY_FIELDS
 
-from fakes import FakeOpener
+from fakes import FakeOpener, for_samples
 
 KEY = "SECRET-TEST-123"
 TOKEN = "SECRET-TOKEN-456"
-CATALOG = {f.name: f for f in FIELDS}
+CATALOG = {f.name: f for f in for_samples(FIELDS)}
+HISTORY_CATALOG = {f.name: f for f in for_samples(HISTORY_FIELDS)}
 # real rows of the 2025 Gazetteer ZCTA file; the padded last header name is how older vintages look
 GAZETTEER = (
     "GEOID|GEOIDFQ|ALAND|AWATER|ALAND_SQMI|AWATER_SQMI|INTPTLAT|INTPTLONG    \n"
@@ -93,10 +94,10 @@ def _dhc_responses() -> dict:
     return out
 
 
-# real ACS 2019-2023 values for 20037; 10001 has a "not available" median; every other variable is 1
+# real ACS 2019-2023 values for 20037 and the median incomes; 10001 has a "not available" median; every other variable is 1
 ACS_VALUES = {
-    "00601": {},
-    "10001": {"B25077_001E": "-666666666", "B25077_001M": "-222222222"},
+    "00601": {"B19013_001E": "18571"},
+    "10001": {"B19013_001E": "123393", "B25077_001E": "-666666666", "B25077_001M": "-222222222"},
     "20037": {"B01002_001E": "31.3", "B25077_001E": "743700", "B19013_001E": "98917", "B25064_001E": "2420",
               "B17001_001E": "12357", "B17001_002E": "2215"},
 }
@@ -324,6 +325,7 @@ def _census_json(header_variables, values_by_zcta, key_column="zip code tabulati
 
 
 # real 20037 values of the research: ACS 2011 vintage and the three censuses
+ACS_MEDIAN_INCOME = {"B19013_001E": "60000"}  # of the other rows: 1, like every other variable, would be below its limits
 ACS_HISTORY_20037 = {2011: {"B01003_001E": "13642", "B19013_001E": "78081", "B25077_001E": "546500", "B25064_001E": "1659"}}
 CENSUS_20037 = {2000: "12642", 2010: "14642", 2020: "14945"}
 
@@ -333,7 +335,7 @@ def _history_responses() -> dict:
     out = {d.url: _irs_history_csv(year).encode() for year, d in zip(irs_soi_history.YEARS, irs_soi_history.CRAWLER.downloads)}
     for year, d in zip(census_acs5_history.YEARS, census_acs5_history.CRAWLER.downloads):
         out[d.url] = _census_json(census_acs5_history.VARIABLES,
-                                  {"10001": {}, "20037": ACS_HISTORY_20037.get(year, {})})
+                                  {"10001": ACS_MEDIAN_INCOME, "20037": ACS_HISTORY_20037.get(year, ACS_MEDIAN_INCOME)})
     for (year, (_, variable)), d in zip(census_decennial.CENSUSES.items(), census_decennial.CRAWLER.downloads):
         out[d.url] = _census_json([variable], {"10001": {}, "20037": {variable: CENSUS_20037[year]}})
     return out
@@ -346,7 +348,7 @@ def test_irs_history(tmp_path):
         path = tmp_path / irs_soi_history.filename(year)
         path.write_text(_irs_history_csv(year), encoding="utf-8")
         files[irs_soi_history.filename(year)] = str(path)
-    records, stats = check_rows(crawler, {f.name: f for f in HISTORY_FIELDS}, crawler.parse(files))
+    records, stats = check_rows(crawler, HISTORY_CATALOG, crawler.parse(files))
     values = {key: dict(zip(crawler.fields, v)) for key, v in records}
     assert sorted({year for _, year in values}) == list(range(2011, 2024))
     assert sorted({zipcode for zipcode, _ in values}) == ["10001", "10002", "20037"]
@@ -375,7 +377,7 @@ def test_history_crawlers(tmp_path):
             files[d.filename] = str(tmp_path / d.filename)
             with open(files[d.filename], "wb") as fh:
                 fh.write(served[d.url])
-        records, _ = check_rows(crawler, {f.name: f for f in HISTORY_FIELDS}, crawler.parse(files))
+        records, _ = check_rows(crawler, HISTORY_CATALOG, crawler.parse(files))
         values = {key: dict(zip(crawler.fields, v)) for key, v in records}
         if crawler is census_decennial.CRAWLER:
             assert [values[("20037", y)]["census_population"] for y in (2000, 2010, 2020)] == [12642, 14642, 14945]
@@ -548,14 +550,15 @@ def test_demo_database(tmp_path, monkeypatch, capsys):
     root = tmp_path / "repo"
     paths = dataclasses.replace(Paths.under(str(root)), mise_toml=Paths.default().mise_toml)
 
-    kw = dict(paths=paths, history_fields=HISTORY_FIELDS)
-    assert main(["crawl", "--all"], FIELDS, CRAWLERS, **kw) == 0
+    sample_fields = for_samples(FIELDS)
+    kw = dict(paths=paths, history_fields=for_samples(HISTORY_FIELDS))
+    assert main(["crawl", "--all"], sample_fields, CRAWLERS, **kw) == 0
     downloads = [d for c in CRAWLERS for d in c.downloads]
     assert opener.urls == [d.url + ("&key=" + KEY if d.secret and d.secret.query_param else "") for d in downloads]
     assert opener.calls[downloads.index(zip_basics.CRAWLER.downloads[0])][1]["Authorization"] == "Bearer " + TOKEN
-    assert main(["crawl", "--all"], FIELDS, CRAWLERS, **kw) == 0
+    assert main(["crawl", "--all"], sample_fields, CRAWLERS, **kw) == 0
     assert len(opener.calls) == len(downloads)  # cached: no new request
-    assert main(["build"], FIELDS, CRAWLERS, **kw) == 0
+    assert main(["build"], sample_fields, CRAWLERS, **kw) == 0
 
     by_year = [f.name + "_by_year" for f in HISTORY_FIELDS]
     with open(os.path.join(paths.db_out_dir, "db_demo.csv"), encoding="utf-8", newline="") as fh:

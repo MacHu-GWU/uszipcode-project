@@ -4,7 +4,7 @@
 Run one crawler: fetch (cached) -> parse (offline) -> each claimed Field reads its
 value from the source rows -> check the output contract -> write.
 
-The output contract (rules D1-D7) is checked before anything is written; on any
+The output contract (rules D1-D9) is checked before anything is written; on any
 error the previous output stays. A crawler output is ``<name>.csv`` (header
 ``zipcode`` + the claimed Fields, one row per ZIP in the source, sorted, NULL =
 empty cell; a history crawler has ``zipcode,year`` and one row per ZIP and year)
@@ -13,6 +13,7 @@ Keys are normalized with ``normalize_zip``; keys that are not ZIPs (``00000``,
 ``99999``, text) are skipped and counted.
 """
 
+import collections
 import collections.abc
 import csv
 import json
@@ -34,23 +35,38 @@ def _null(value) -> bool:
 
 
 def coerce(field: Field, value):
-    """Check ``value`` against the Field's dtype. Returns ``(value, error)``; error is ``(rule, short text)`` or None."""
+    """
+    Check ``value`` against the Field's dtype and the limits of its validator. Returns ``(value, error)``;
+    error is ``(rule, short text)`` or None.
+    """
     if _null(value):
         return None, None
     if field.dtype is int:
         if isinstance(value, bool) or not isinstance(value, int):
             return None, ("D3", "%r is not an int" % (value,))
-        return value, None
-    if field.dtype is float:
+    elif field.dtype is float:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None, ("D3", "%r is not a float" % (value,))
         value = float(value)
         if math.isnan(value) or math.isinf(value):
             return None, ("D6", "%r is not a finite number" % (value,))
-        return value, None
-    if not isinstance(value, str):
+    elif not isinstance(value, str):
         return None, ("D3", "%r is not a str" % (value,))
-    return value.strip(), None
+    else:
+        value = value.strip()
+    problem = field.validator.problem(value) if field.validator else None
+    return value, ("D8", problem) if problem else None
+
+
+def _too_few_values(field: Field, values: Iterable[tuple[Any, Any]]) -> list[str]:
+    """D9, from the ``(key, value)`` of every row. A history Field needs enough values in every year."""
+    needed = field.validator.min_values if field.validator else 0
+    counts = collections.Counter()
+    if needed:
+        for key, value in values:
+            counts["" if isinstance(key, str) else " of %d" % key[1]] += value is not None
+    return ["[D9] Field %r has %s values%s, but its validator expects at least %s: the source may be incomplete"
+            % (field.name, format(n, ","), year, format(needed, ",")) for year, n in sorted(counts.items()) if n < needed]
 
 
 def _year(value) -> int | None:
@@ -68,7 +84,7 @@ def _label(key) -> str:
 def check_rows(crawler: Crawler, catalog: dict[str, Field],
                rows: Iterable) -> tuple[list[tuple], dict]:
     """
-    Let each claimed Field read its value from the source rows of ``parse()`` and apply rules D1-D7.
+    Let each claimed Field read its value from the source rows of ``parse()`` and apply rules D1-D9.
     Returns ``(records, stats)``: records are ``(key, [value per claimed Field])`` sorted by key; the key
     is the zipcode, or ``(zipcode, year)`` for a history crawler.
     """
@@ -116,9 +132,11 @@ def check_rows(crawler: Crawler, catalog: dict[str, Field],
         errors.append("[D5] parse() returned no usable rows (%d rows, %d skipped keys)" % (n_rows, skipped))
     non_null = {name: sum(1 for vals in records.values() if vals[j] is not None) for j, name in enumerate(claims)}
     if records:
-        for name in claims:
+        for j, name in enumerate(claims):
             if non_null[name] == 0:
                 errors.append("[D4] Field %r is NULL in every row: the source probably changed its header" % name)
+            else:
+                errors += _too_few_values(catalog[name], ((key, vals[j]) for key, vals in records.items()))
     if errors:
         lines = errors[:MAX_LISTED]
         if len(errors) > MAX_LISTED:

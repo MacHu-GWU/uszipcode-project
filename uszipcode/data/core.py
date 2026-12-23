@@ -5,6 +5,7 @@ Building blocks of the crawler registry. Nothing in this module does I/O.
 
 - :class:`Field`: one column of the final database, and how to read it from a
   row of its source. Each Field lives in its own module in ``fields/``.
+- :class:`Validator`: what a correct column of a Field looks like.
 - :class:`Download`: one file a crawler fetches, optionally with a :class:`Secret`.
 - :class:`Crawler`: one data source: its name, the Fields it claims, its downloads
   and a pure ``parse()`` function that turns the downloaded files into source rows.
@@ -32,6 +33,38 @@ SourceRow = Mapping[str, Any]
 
 
 @dataclasses.dataclass(frozen=True)
+class Validator:
+    """
+    What a correct column looks like: the limits of its values, and how many rows have one. ``crawl``
+    applies it before it writes anything (rules D8 and D9), so a source that changed its unit, its
+    special codes or its coverage stops the run and the previous output stays.
+
+    Choose limits that every correct value meets and a broken column does not. They are not there to
+    find an unusual ZIP.
+    """
+
+    low: float | None = None  # the smallest value allowed
+    high: float | None = None  # the largest value allowed
+    min_values: int = 0  # rows of the crawler output with a value, at least; of each year, for a history Field
+
+    def problem(self, value) -> str | None:
+        """Why ``value`` is outside the limits, else None."""
+        if self.low is not None and value < self.low:
+            return "%s is below %s, the lowest value its validator allows" % (value, self.low)
+        if self.high is not None and value > self.high:
+            return "%s is above %s, the highest value its validator allows" % (value, self.high)
+        return None
+
+    def __str__(self) -> str:
+        parts = []
+        if self.low is not None or self.high is not None:
+            parts.append("%s to %s" % tuple("any" if v is None else format(v, ",") for v in (self.low, self.high)))
+        if self.min_values:
+            parts.append("at least %s values" % format(self.min_values, ","))
+        return ", ".join(parts)
+
+
+@dataclasses.dataclass(frozen=True)
 class Field:
     """
     One column of the database. ``extract`` reads the value from a source row
@@ -47,6 +80,9 @@ class Field:
 
     A ``simple`` Field is also a column of the simple release, the small database with a
     part of the columns (the columns of the 2.x ``simple_zipcode`` table).
+
+    The ``validator`` says what a correct column looks like. A Field without one is only checked
+    for its type and for not being empty.
     """
 
     name: str
@@ -58,6 +94,7 @@ class Field:
     inputs: tuple[str, ...] = ()
     compressed: bool = False
     simple: bool = False
+    validator: Validator | None = None
 
 
 def history_column(field: Field) -> str:

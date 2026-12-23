@@ -30,6 +30,7 @@ if a module crosses these lines.
 | **PK** | a 5-digit ZIP as text with leading zeros |
 | **PK set** | the rows of one build: `demo` (3 ZIPs), `full` (every ZIP of [`zipcode_universe`](zipcode_universe/README.md)) or a CSV file with a `zipcode` column |
 | **Field** | one column: name, dtype (`int`/`float`/`str`), description, unit, `extract` and `examples`. The catalog's order is the column order |
+| **Validator** | what a correct column of a Field looks like: the lowest and the highest value, and how many rows have one. `crawl` applies it before it writes (rules D8 and D9), so a source that changed its unit, its special codes or its coverage stops the run. Optional: `land_area_in_sqmi` and `median_household_income` have one so far |
 | **Source row** | one row of a data source under its own column names, e.g. `{"P1_001N": "32612"}` |
 | **Crawler** | a name, the Fields it claims, the files it downloads and a pure `parse()` that yields `(zipcode, source row)`. Every Field is claimed by exactly one crawler |
 | **Derived Field** | a Field with `inputs`: other Fields earlier in the catalog. No crawler claims it; `build` computes it after the join (e.g. `population_density`) |
@@ -286,7 +287,7 @@ with how to fix it:
 
 | IDs | Checks |
 |---|---|
-| F1-F10 | Field names are snake_case, `zipcode` (and `year` for a history Field) is reserved, no duplicates, dtype is `int`/`float`/`str`, a description is given, an `extract` is given, the database fits SQLite's 2,000 columns (F7); only a `str` Field of `FIELDS` is compressed (F8); no history column `<field>_by_year` has the name of a Field (F9); no history Field is marked `simple` (F10) |
+| F1-F11 | Field names are snake_case, `zipcode` (and `year` for a history Field) is reserved, no duplicates, dtype is `int`/`float`/`str`, a description is given, an `extract` is given, the database fits SQLite's 2,000 columns (F7); only a `str` Field of `FIELDS` is compressed (F8); no history column `<field>_by_year` has the name of a Field (F9); no history Field is marked `simple` (F10); the limits of a validator belong to an `int` or `float` Field and allow at least one value, and a derived Field expects no number of values (F11) |
 | C1-C8 | crawler names are kebab-case and unique; a crawler claims Fields and declares 1 to 100 downloads; filenames are safe and unique; URLs are `https://` and hold no key; a Secret is well formed; no URL is downloaded by two crawlers, except that a history crawler may download a file of one other crawler too (it cannot claim Fields of the main table, so `irs-soi` and `irs-soi-history` both read the latest IRS file) |
 | K1-K5 | every claim names a Field of the catalog (with "did you mean"; history crawlers claim from `HISTORY_FIELDS`), no Field is claimed twice, **no Field is left unclaimed** unless it is derived; a derived Field is claimed by no crawler (K4) and derives only from Fields before it in `FIELDS` (K5) |
 | M0-M2 | `mise.toml` is valid, every crawler has its `crawler-<name>` task (the check prints the block to add), no task points to a missing crawler |
@@ -303,12 +304,14 @@ Before anything is written, the values read from the source rows are checked aga
 | D5 | at least one usable row |
 | D6 | no NaN or infinity |
 | D7 | a history source row has a `year` (and a ZIP appears once per year) |
+| D8 | a value is within the limits of its Field's validator |
+| D9 | a Field has at least as many values as its validator expects (a history Field in every year) |
 
 Keys that are not ZIPs (`00000`, text, the `HH`/`XX` codes of the 2000 census) are skipped and counted.
 On any error nothing is written and the previous output stays. `build` also checks that each crawler
 output exists (B1), matches the crawler's current claims and was made from the downloads the crawler
 declares now (B2; a new `YEAR` in a crawler changes its URLs) and holds valid rows (B3), and says
-which `mise run crawler-<name>` to run if not. Every derived value passes the same type rules (B4).
+which `mise run crawler-<name>` to run if not. Every derived value passes the same type rules and limits (B4).
 
 ## Result (run of 2026-11-09)
 
@@ -424,7 +427,9 @@ The registry is not tied to these numbers: the tests build fake registries of 1 
 
 **From a source that already has a crawler** (for example, another DHC variable):
 
-1. Add `fields/<name>.py` (copy [`population.py`](fields/population.py)), with examples of the source row.
+1. Add `fields/<name>.py` (copy [`land_area_in_sqmi.py`](fields/land_area_in_sqmi.py)), with examples of
+   the source row and a validator. Choose limits that every correct value meets and a broken column does not
+   (another unit, a new special code, half a file), and say in the module where they come from.
 2. List the module in `MODULES` in [`fields/__init__.py`](fields/__init__.py); its place there is its column position.
 3. Add the module to the crawler's `field_names(...)`, and request the source column if the download
    does not include it yet (for `census-dhc` and `census-acs5`, add the variable to `REQUESTS`; a test

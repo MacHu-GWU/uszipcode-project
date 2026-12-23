@@ -7,7 +7,7 @@ The checks that tie the Field catalog, the crawlers and ``mise.toml`` together.
 problem is one sentence ``[ID] what is wrong: how to fix it``. Importing a module
 validates nothing; ``check``, ``crawl`` and ``build`` call ``require_valid()`` first.
 
-Rules: F1-F10 Fields, C1-C8 crawlers, K1-K5 claims (every Field claimed exactly
+Rules: F1-F11 Fields, C1-C8 crawlers, K1-K5 claims (every Field claimed exactly
 once, or derived from earlier Fields), M0-M2 mise tasks (every crawler has
 ``crawler-<name>`` and vice versa), L1 (every module of ``fields/`` and
 ``crawlers/`` is listed in its ``MODULES``).
@@ -76,6 +76,21 @@ def _check_fields(fields: Sequence[Field], catalog: str = MAIN_CATALOG) -> list[
             problems.append("[F8] Field %r is compressed: only a str Field of FIELDS can be compressed." % f.name)
         if f.simple and catalog == HISTORY_CATALOG:
             problems.append("[F10] History Field %r is marked simple: the simple release has only Fields of FIELDS." % f.name)
+        problems += ["[F11] The validator of Field %r %s." % (f.name, p) for p in _validator_problems(f)]
+    return problems
+
+
+def _validator_problems(field: Field) -> list[str]:
+    v = field.validator
+    if v is None:
+        return []
+    problems = []
+    if (v.low, v.high) != (None, None) and field.dtype not in (int, float):
+        problems.append("has limits: only an int or float Field can have them")
+    if v.low is not None and v.high is not None and v.low > v.high:
+        problems.append("allows no value: low %s is above high %s" % (v.low, v.high))
+    if v.min_values and field.inputs:
+        problems.append("has min_values: a derived Field has as many values as the PK set of a build allows")
     return problems
 
 
@@ -248,9 +263,10 @@ def unlisted_modules(package) -> list[str]:
 
 
 def describe(fields: Sequence[Field], crawlers: Sequence[Crawler]) -> str:
-    """The Field catalog as a table: name, type, unit, claiming crawler."""
+    """The Field catalog as a table: name, type, unit, claiming crawler, validator (blank: none)."""
     owner = owners(crawlers)
-    rows = [("field", "type", "unit", "crawler")]
-    rows += [(f.name, f.dtype.__name__ + (" (zlib)" if f.compressed else ""), f.unit or "-", "derived" if f.inputs else owner.get(f.name, "-")) for f in fields]
-    widths = [max(len(r[i]) for r in rows) for i in range(4)]
+    rows = [("field", "type", "unit", "crawler", "validator")]
+    rows += [(f.name, f.dtype.__name__ + (" (zlib)" if f.compressed else ""), f.unit or "-",
+              "derived" if f.inputs else owner.get(f.name, "-"), str(f.validator or "")) for f in fields]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     return "\n".join("  " + "  ".join(cell.ljust(w) for cell, w in zip(r, widths)).rstrip() for r in rows)

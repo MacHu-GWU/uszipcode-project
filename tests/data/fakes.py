@@ -7,9 +7,11 @@ Test doubles for the database step.
   every request and can fail on purpose (HTTP errors, connection resets).
 - :func:`make_fake_world` builds a registry of any size (N PKs, M Fields,
   K crawlers) with the files its crawlers download and the database it must give.
+- :func:`for_samples` adapts the real Fields to sample files of a few rows.
 """
 
 import csv
+import dataclasses
 import email.message
 import io
 import os
@@ -20,6 +22,12 @@ from uszipcode.data.core import Crawler, Download, Field, Paths, column
 
 
 ETAG = '"fake"'
+
+
+def for_samples(fields) -> list[Field]:
+    """The real Fields, without the number of values their validators expect: a sample file has a few rows."""
+    return [dataclasses.replace(f, validator=dataclasses.replace(f.validator, min_values=0)) if f.validator else f
+            for f in fields]
 
 
 class _Response:

@@ -131,7 +131,10 @@ mise run pipeline-setup
 
 Without mise, `pip install -e ".[data]"` installs pytest (with the library and its requirements), and the
 same commands are `python -m uszipcode.data check | crawl NAME | crawl --all | updates [NAME] | verify [NAME] | build`,
-run from the repository root; `python -m pytest tests/data` runs the tests. Exit codes: 0 success, 2 registry /
+run from the repository root; `python -m pytest tests/data` runs the tests. What follows `--` in a mise command is added
+as it is: `python -m uszipcode.data build --pk-set full`, `python -m uszipcode.data crawl NAME --refresh`. mise also sets
+`PYTHONUTF8=1`. The pipeline reads and writes its files as UTF-8 without it; set it yourself on Windows if a command
+cannot print a name (`UnicodeEncodeError`). Exit codes: 0 success, 2 registry /
 contract / PK-set / verification problems, 1 download and file problems. Expected errors print one message without a
 traceback.
 
@@ -428,10 +431,11 @@ Checked against earlier work in November 2026, with the Gazetteer and TIGER/Line
 - The history crawlers match the research history tables: 466,292 ACS rows (3,730,336 values) exactly, and
   98,932 census rows exactly; the research also kept 1,140 census rows whose codes are not ZIPs (`006HH`,
   `006XX`: water and unassigned areas of the 2000 census), which the crawler skips.
-- The 4 `bounds_*` and `timezone` match the research database exactly for all 33,791 ZCTAs
-  (the research read the same TIGER/Line and BTS files with shapely). The TIGER/Line internal point equals
-  `lat`/`lng` of the Gazetteer to its 6 decimals for every ZCTA, and `timezone` is the zone at `lat`/`lng`. Every
-  internal point lies inside its box. The research simplified the full boundaries itself (about 30 m);
+- The 4 `bounds_*` of TIGER/Line 2025 and `timezone` match the research database exactly for all 33,791 ZCTAs
+  (the research read the same TIGER/Line and BTS files with shapely). The TIGER/Line internal point, with 7 decimals,
+  is `lat`/`lng` of the Gazetteer of the same year, with 6, for every ZCTA (they differ by at most half a unit of the sixth
+  decimal), and `timezone` is the zone at `lat`/`lng`. Every internal point lies inside its box. The research
+  simplified the full boundaries itself (about 30 m);
   `polygon` uses the Census generalized file instead: 5,954,485 points (the research had 6,097,831), every
   ring oriented as RFC 7946 asks, and an area (in degrees, converted at the ZCTA's latitude) within 0.973 to
   1.005 of the Gazetteer land + water area for 90% of ZCTAs (median 1.001). For 47 ZCTAs on coasts and islands
@@ -493,6 +497,9 @@ The year in use is one constant at the top of the crawler; the URLs and the file
 | IRS SOI | `YEAR` in [`irs_soi.py`](crawlers/irs_soi.py) **and** `LAST_YEAR` in [`irs_soi_history.py`](crawlers/irs_soi_history.py) | 2021: 2024-02-27, 2022: 2025-02-14, 2023: 2026-10-28 |
 | Census TIGER/Line (529 MB) | `TIGER_YEAR` in [`zcta_geometry.py`](crawlers/zcta_geometry.py) | 2025: 2025-09-23, 2026: 2026-10-07 |
 
+`pipeline-updates` prints the edition in use. The dates show when in the year an edition comes: after an update, add the new
+one. The file of the old edition stays in `data_pipeline/.cache/`; nothing reads it any more, so it can be deleted.
+
 Each source can move on its own. The 2026 Gazetteer moved 7,692 of the ZCTA points (`lat`, `lng`): as long as TIGER/Line was
 that of 2025, they were not its internal points, but each lay inside its box (`bounds_*`). Since 2026-12-22 both are of 2026.
 
@@ -502,6 +509,16 @@ old output (rules D1-D9): a renamed column, another unit or half a file stops it
 
 The list of ZIP codes itself, the PKs, is not part of this: [`zipcode_universe`](zipcode_universe/README.md) has its own sources
 and is run on its own.
+
+### The updates so far
+
+What a new edition changed the last time is what to expect the next time. Every update adds a row; a Field with a note has
+its own table at the end of the note.
+
+| Date | Source | Rows | Values changed | Checked |
+|---|---|---|---|---|
+| 2026-12-22 | Census Gazetteer, 2025 to 2026 | none new or gone (33,791 ZCTAs) | `lng` 7,550, `lat` 7,485, `land_area_in_sqmi` 2,028 (34 by more than 1%), `water_area_in_sqmi` 793. 325 points moved more than a mile, the farthest 38 miles (99768). Derived: `population_density` 2,028 | `pipeline-verify`: 33,572 land areas (99.35%) within 1% of the second source. The four columns equal the raw file, cell by cell |
+| 2026-12-22 | Census TIGER/Line, 2025 to 2026 | none new or gone (33,791 ZCTAs) | `bounds_south` 115, `bounds_west` 106, `bounds_north` 104, `bounds_east` 90: 415 values in 338 ZCTAs, 401 of them by at most 0.001 degrees, the largest by 0.015 degrees or half a mile (the east edge of 99827). Derived: `radius_in_miles` 338, by at most 0.16 miles. `polygon` has one edition only, that of 2020 | no second source yet. Apart from the pipeline code: every box equals the box of the points of its record, and the internal point, land area and water area in the file are those of the 2026 Gazetteer, for all 33,791 |
 
 ## Verify the data
 
@@ -595,7 +612,7 @@ Taken as defaults while the maintainer reviews; the maintainer's branch has the 
 | 11 | Is a Census key required? | Yes (it is free). Keyless calls are limited per IP per day, so a crawl may not finish | done |
 | 12 | Does the JSON say which ZCTA set a history value uses? | No: the set follows from the source and the year, and the description of each history Field says which (the maintainer asked for it on 2026-11-22; see [Crawlers and Fields](#crawlers-and-fields)) | done |
 | 13 | How detailed is `polygon`? | The Census generalization for 1:500,000 maps; nothing is simplified here | done |
-| 14 | 529 MB for the four `bounds_*`? | Yes: the TIGER/Line file is downloaded once, and its box is exact (it matches the research for all 33,791 ZCTAs) | done |
+| 14 | 529 MB for the four `bounds_*`? | Yes: the TIGER/Line file is downloaded once per edition, and its box is exact (that of 2025 matches the research for all 33,791 ZCTAs) | done |
 | 15 | What is `radius_in_miles`? | Half the diagonal of the `bounds_*` box, a derived Field. It is the definition that comes closest to the 2.x values (see [Result](#result-run-of-2026-11-09)) | done |
 | 16 | Which columns has the simple release? | The 2.x simple columns that are Fields. `county_fips` is new in 3.0 and is not in it. The table is `zipcode_data`, as in the full database (`simple_zipcode` in 2.x) | done |
 | 17 | The other 2.x fields? | `common_city_list`, `area_code_list`, `source_of_earnings` and `neighborhood` have no free government source and are not Fields. `post_office_city` is not stored: in 2.x it was `major_city`, a comma and `state` in one text (for 33,013 of its 33,104 values). `nearby_zipcodes` can be computed at query time from `lat` and `lng`. `schools` is left for later | not Fields |

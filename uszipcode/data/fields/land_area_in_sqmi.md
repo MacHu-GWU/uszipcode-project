@@ -14,7 +14,7 @@ Column: `land_area_in_sqmi`. `population_density` is derived from it.
 The land area of the ZCTA in square miles, without its water (that is `water_area_in_sqmi`). A decimal number with three
 decimals, as the Census writes it.
 
-- **NULL**: the ZIP has no ZCTA (58% of the PO box ZIPs have none). All 33,791 ZCTAs have a value, from 0.001 to 13,680.095 (99557 in Alaska).
+- **NULL**: the ZIP has no ZCTA (58% of the PO box ZIPs have none). All 33,791 ZCTAs have a value, from 0.001 to 13,680.096 (99557 in Alaska).
 - **Very small areas are rough**: 88 ZCTAs have 0.01 square miles or less. With three decimals their `population_density` can be
   off by a large part.
 
@@ -40,15 +40,16 @@ One new edition per year; the last three appeared between 30 August and 10 Septe
 Set `GAZETTEER_YEAR` in `zip_basics.py` to the new year. It moves the ZCTA file and the counties file together.
 
 The set of ZCTAs stays the same until those of the 2030 census. Expect no new or gone rows, and small changes of the areas
-where the Census corrected water and land.
+where the Census corrected water and land. The 2026 edition changed 2,028 areas, 34 of them by more than 1%, and also
+793 water areas and about 7,500 values each of `lat` and `lng`.
 
 ## 4. Verification
 
 The second source is a table of the 2020 census that relates ZCTAs to counties and gives the land area of each ZCTA in square
-meters. The areas are those of 2020, so they need not be equal: 98% must be within 1%. On 2026-12-22 33,606 of 33,791 (99.45%)
-were.
+meters. The areas are those of 2020, so they need not be equal: 98% must be within 1%. On 2026-12-22 33,572 of 33,791 (99.35%)
+were, and 99.45% with the 2025 edition.
 
-- **The largest differences are real corrections** at coasts and rivers, such as 92155 on the coast of San Diego (0.561 now, 0.393 in 2020).
+- **The largest differences are real corrections** at coasts and rivers, such as 92155 on the coast of San Diego (0.551 now, 0.393 in 2020).
 - **Few or no ZCTAs agree**: another unit, another column, or rows that were mixed up.
 - **The share falls a little with every edition**, because the corrections add up. If it comes close to 98%, look at the
   differences before lowering the limit.

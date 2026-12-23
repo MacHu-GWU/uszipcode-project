@@ -207,7 +207,7 @@ The 2.x table had three more columns, which are not Fields: `post_office_city`, 
 
 | Crawler | Source | Download | Fields |
 |---|---|---|---|
-| `zip-basics` | [HUD-USPS crosswalk](https://www.huduser.gov/portal/datasets/usps_crosswalk.html), Census [2025 Gazetteer](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/) (ZCTA file and counties file), Census ZBP, uszipcode 2.x, BTS [NTAD Time Zones](https://services.arcgis.com/xOi1kZaI0eWDREZv/ArcGIS/rest/services/NTAD_Time_Zones/FeatureServer/0) | 6 files, 30 MB, token for HUD | `zipcode_type` (2.x only), `major_city`, `state` (HUD, else ZBP, else 2.x), `county` (HUD's main county with the Gazetteer name, else 2.x), `county_fips` (HUD), `county_list` (every county of the ZIP, as JSON), `lat`, `lng` (ZCTA internal point), `land_area_in_sqmi`, `water_area_in_sqmi`, `timezone` (the BTS zone at the ZCTA internal point, else at the internal point of the main county, else the zone of the state) |
+| `zip-basics` | [HUD-USPS crosswalk](https://www.huduser.gov/portal/datasets/usps_crosswalk.html), Census [2026 Gazetteer](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2026_Gazetteer/) (ZCTA file and counties file), Census ZBP, uszipcode 2.x, BTS [NTAD Time Zones](https://services.arcgis.com/xOi1kZaI0eWDREZv/ArcGIS/rest/services/NTAD_Time_Zones/FeatureServer/0) | 6 files, 30 MB, token for HUD | `zipcode_type` (2.x only), `major_city`, `state` (HUD, else ZBP, else 2.x), `county` (HUD's main county with the Gazetteer name, else 2.x), `county_fips` (HUD), `county_list` (every county of the ZIP, as JSON), `lat`, `lng` (ZCTA internal point), `land_area_in_sqmi`, `water_area_in_sqmi`, `timezone` (the BTS zone at the ZCTA internal point, else at the internal point of the main county, else the zone of the state) |
 | `zcta-geometry` | Census [TIGER/Line 2025 ZCTA](https://www2.census.gov/geo/tiger/TIGER2025/ZCTA520/) (full-resolution boundaries), Census [cartographic boundary file 2020 ZCTA, 1:500,000](https://www2.census.gov/geo/tiger/GENZ2020/shp/) | 2 files, 596 MB, no key | `bounds_west`, `bounds_east`, `bounds_north`, `bounds_south` (the box of each TIGER/Line record), `polygon` (GeoJSON of the generalized boundary; the last column) |
 | `census-dhc` | 2020 Census DHC through the [Census Data API](https://api.census.gov/data/2020/dec/dhc.html) | 4 requests (at most 50 variables each), 31 MB, key | `population`, `housing_units`, `occupied_housing_units` and 10 distributions, 128 columns: `population_by_gender_*` (2), `population_by_age_*` (36), `children_by_age_*` (42), `population_by_race_*` (7), `families_vs_singles_*` (5), `households_with_kids_*` (2), `head_of_household_by_age_*` (16), `housing_type_*` (7, group quarters), `housing_occupancy_*` (4), `vacancy_reason_*` (7) |
 | `census-acs5` | [ACS 5-year](https://api.census.gov/data/2024/acs/acs5.html), latest vintage (`YEAR = 2024`: 2020-2024, dollars of 2024) | 6 requests (at most 50 variables each), 36 MB, key | `median_age`, `median_home_value`, `median_household_income`, `median_rent`, each with its `_moe` (90% margin of error), `poverty_rate`, and 11 distributions, 128 columns: `owner_occupied_home_values_*` (11), `year_housing_was_built_*` (10), `rental_properties_by_number_of_rooms_*` (4), `monthly_rent_including_utilities_*` (28), `household_income_*` (7), `annual_individual_earnings_*` (40), `employment_status_*` (3), `means_of_transportation_to_work_*` (6), `travel_time_to_work_in_minutes_*` (8), `educational_attainment_*` (8), `school_enrollment_age_3_to_17_*` (3) |
@@ -407,7 +407,8 @@ with the one before (tables `zipcode_data` and `zipcode_history`, `polygon` as t
 of all 42,730 rows are identical, every boundary decompresses to the same text, and the JSON columns hold
 exactly the 3,522,533 values of the 532,117 rows of the old history table.
 
-Checked against earlier work:
+Checked against earlier work (done with the 2025 Gazetteer; since 2026-12-22 the 2026 edition is in use, in which some
+points and areas, and so `population_density`, are different):
 
 - `major_city`, `state` and `zipcode_type` match `zipcode_universe.csv` row by row.
 - The 4,323,072 DHC distribution values (33,774 ZCTAs x 128 columns), `water_area_in_sqmi` and
@@ -453,7 +454,7 @@ Checked against earlier work:
   state code (island areas such as 96799, and 77352), which is now NULL. For 51603 two counties tie
   exactly, and the lower code is taken.
 
-The 17 ZCTAs in the 2025 Gazetteer but not in the 2020 DHC are in the island areas (U.S. Virgin Islands
+The 17 ZCTAs in the 2026 Gazetteer but not in the 2020 DHC are in the island areas (U.S. Virgin Islands
 008xx, Guam, the Northern Mariana Islands and American Samoa), which the DHC file does not cover.
 
 The registry is not tied to these numbers: the tests build fake registries of 1 PK / 1 Field /
@@ -490,6 +491,9 @@ The year of a source is one constant at the top of its crawler; the URLs and the
 | ACS 5-year | `YEAR` in [`census_acs5.py`](crawlers/census_acs5.py) **and** `LAST_YEAR` in [`census_acs5_history.py`](crawlers/census_acs5_history.py) | 2024: planned for 2026-01-29 ([schedule](https://www.census.gov/programs-surveys/acs/news/data-releases/2024/release-schedule.html)) |
 | IRS SOI | `YEAR` in [`irs_soi.py`](crawlers/irs_soi.py) **and** `LAST_YEAR` in [`irs_soi_history.py`](crawlers/irs_soi_history.py) | 2021: 2024-02-27, 2022: 2025-02-14, 2023: 2026-10-28 |
 | Census TIGER/Line (529 MB) | `TIGER_YEAR` in [`zcta_geometry.py`](crawlers/zcta_geometry.py) | 2025: 2025-09-23, 2026: 2026-10-07 |
+
+The editions of two sources may differ. Since 2026-12-22 the Gazetteer (2026) is one year ahead of TIGER/Line (2025): 7,692 of
+the ZCTA points (`lat`, `lng`) are no longer those of TIGER/Line, but each still lies inside its box (`bounds_*`).
 
 A test fails if only one of two paired constants is changed. The crawler checks the new file before it replaces the
 old output (rules D1-D9): a renamed column, another unit or half a file stops it. Then

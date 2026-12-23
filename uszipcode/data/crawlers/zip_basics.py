@@ -59,7 +59,7 @@ from ..fields import (
 )
 
 #: the editions in use; ``updates`` says when the next one is published
-GAZETTEER_YEAR = 2025
+GAZETTEER_YEAR = 2026
 ZBP_YEAR = 2023
 
 GAZETTEER_FOLDER = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/{year}_Gazetteer/"

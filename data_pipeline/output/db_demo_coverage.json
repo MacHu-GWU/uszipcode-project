@@ -2176,17 +2176,17 @@
       "rows_in_pk_set": 3,
       "rows_outside_pk_set": 42727,
       "downloads": {
-        "2025_Gaz_counties_national.zip": {
-          "url": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/2025_Gaz_counties_national.zip",
-          "bytes": 138993,
-          "sha256": "4c90d0f805779923b5958ab13d0c1e9b99fe4932b786bfcf75dd739bb2dcb4ea",
-          "fetched_at_utc": "2026-11-09T16:47:30Z"
+        "2026_Gaz_counties_national.zip": {
+          "url": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2026_Gazetteer/2026_Gaz_counties_national.zip",
+          "bytes": 139190,
+          "sha256": "6a99ca00efbc0be5112e225d4102704c51d5ce3b16e3afd6e4159460595fd12a",
+          "fetched_at_utc": "2026-12-22T19:03:50Z"
         },
-        "2025_Gaz_zcta_national.zip": {
-          "url": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/2025_Gaz_zcta_national.zip",
-          "bytes": 952026,
-          "sha256": "51516a4283bab5cd2376eec75609ddc4b363a18297e8adeeaac7b03cf7c84dbe",
-          "fetched_at_utc": "2026-11-12T08:02:06Z"
+        "2026_Gaz_zcta_national.zip": {
+          "url": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2026_Gazetteer/2026_Gaz_zcta_national.zip",
+          "bytes": 952131,
+          "sha256": "f1e9046b91f6e60686a99343cb2752834c02b0764939403b331c78c017e2c54c",
+          "fetched_at_utc": "2026-12-22T19:03:54Z"
         },
         "hud_zip_county_all.json": {
           "url": "https://www.huduser.gov/hudapi/public/usps?type=2&query=All",

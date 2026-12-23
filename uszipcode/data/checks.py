@@ -8,9 +8,9 @@ problem is one sentence ``[ID] what is wrong: how to fix it``. Importing a modul
 validates nothing; ``check``, ``crawl`` and ``build`` call ``require_valid()`` first.
 
 Rules: F1-F11 Fields, C1-C9 crawlers, K1-K5 claims (every Field claimed exactly
-once, or derived from earlier Fields), M0-M2 mise tasks (every crawler has
-``crawler-<name>`` and vice versa), L1 (every module of ``fields/`` and
-``crawlers/`` is listed in its ``MODULES``).
+once, or derived from earlier Fields), V1-V3 references, M0-M2 mise tasks (every
+crawler has ``crawler-<name>`` and vice versa), L1 (every module of ``fields/``,
+``crawlers/`` and ``references/`` is listed in its ``MODULES``).
 """
 
 import collections
@@ -21,7 +21,7 @@ import re
 import urllib.parse
 from collections.abc import Iterable, Sequence
 
-from .core import Crawler, Field, RegistryError, SQL_TYPES, history_column
+from .core import Crawler, Download, Field, Reference, RegistryError, SQL_TYPES, history_column
 
 MAIN_CATALOG, HISTORY_CATALOG = "FIELDS", "HISTORY_FIELDS"
 MAIN_KEY, HISTORY_KEY = ("zipcode",), ("zipcode", "year")
@@ -120,6 +120,34 @@ def _check_columns(fields: Sequence[Field], history_fields: Sequence[Field]) -> 
     return problems
 
 
+def _check_downloads(owner: str, downloads: Sequence[Download]) -> list[str]:
+    """C5-C7, for the files of a crawler and those of a reference."""
+    problems = []
+    filenames = collections.Counter(d.filename for d in downloads)
+    for d in downloads:
+        if not FILENAME.match(d.filename or ""):
+            problems.append("[C5] %s: download filename %r must be 1-60 characters of A-Z a-z 0-9 . _ -." % (owner, d.filename))
+    for fn, n in filenames.items():
+        if n > 1:
+            problems.append("[C5] %s: download filename %r is used %d times: filenames must be unique." % (owner, fn, n))
+    for d in downloads:
+        parts = urllib.parse.urlsplit(d.url or "")
+        if parts.scheme != "https":
+            problems.append("[C6] %s: URL %s must start with https://." % (owner, d.url))
+        params = {k.lower() for k, _ in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)}
+        leaked = sorted(params & SECRET_PARAMS)
+        if leaked:
+            problems.append("[C6] %s: URL %s has a %s parameter: put the secret in Download.secret, never in the URL."
+                            % (owner, d.url, "/".join(leaked)))
+        s = d.secret
+        if s is not None:
+            if bool(s.query_param) == bool(s.bearer):
+                problems.append("[C7] %s: the Secret of %r must set exactly one of query_param or bearer." % (owner, d.filename))
+            if not (s.file or "").startswith("~/"):
+                problems.append("[C7] %s: the Secret file %r must be in the home folder (start with ~/)." % (owner, s.file))
+    return problems
+
+
 def _check_crawlers(crawlers: Sequence[Crawler]) -> list[str]:
     problems = []
     names = collections.Counter(c.name for c in crawlers)
@@ -135,28 +163,8 @@ def _check_crawlers(crawlers: Sequence[Crawler]) -> list[str]:
         if not (1 <= len(c.downloads) <= MAX_DOWNLOADS):
             problems.append("[C4] Crawler %r declares %d downloads (allowed 1 to %d): a crawler downloads whole files, never one request per ZIP."
                             % (c.name, len(c.downloads), MAX_DOWNLOADS))
-        filenames = collections.Counter(d.filename for d in c.downloads)
+        problems += _check_downloads("Crawler %r" % c.name, c.downloads)
         for d in c.downloads:
-            if not FILENAME.match(d.filename or ""):
-                problems.append("[C5] Crawler %r: download filename %r must be 1-60 characters of A-Z a-z 0-9 . _ -." % (c.name, d.filename))
-        for fn, n in filenames.items():
-            if n > 1:
-                problems.append("[C5] Crawler %r: download filename %r is used %d times: filenames must be unique." % (c.name, fn, n))
-        for d in c.downloads:
-            parts = urllib.parse.urlsplit(d.url or "")
-            if parts.scheme != "https":
-                problems.append("[C6] Crawler %r: URL %s must start with https://." % (c.name, d.url))
-            params = {k.lower() for k, _ in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)}
-            leaked = sorted(params & SECRET_PARAMS)
-            if leaked:
-                problems.append("[C6] Crawler %r: URL %s has a %s parameter: put the secret in Download.secret, never in the URL."
-                                % (c.name, d.url, "/".join(leaked)))
-            s = d.secret
-            if s is not None:
-                if bool(s.query_param) == bool(s.bearer):
-                    problems.append("[C7] Crawler %r: the Secret of %r must set exactly one of query_param or bearer." % (c.name, d.filename))
-                if not (s.file or "").startswith("~/"):
-                    problems.append("[C7] Crawler %r: the Secret file %r must be in the home folder (start with ~/)." % (c.name, s.file))
             url_users[d.url].append(c)
         for e in c.editions:
             if not any(d.url.startswith(e.url_of(e.year)) for d in c.downloads):
@@ -209,6 +217,24 @@ def _check_claims(fields: Sequence[Field], crawlers: Sequence[Crawler],
     return problems
 
 
+def _check_references(references: Sequence[Reference], crawlers: Sequence[Crawler]) -> list[str]:
+    problems = []
+    claimed = owners(crawlers)
+    for r in references:
+        for name in r.values:
+            if name not in claimed:
+                problems.append("[V1] Reference %r has values for %r, which no crawler fills%s: fix the name."
+                                % (r.name, name, _did_you_mean(name, claimed)))
+        own = {d.url for c in crawlers if set(c.fields) & set(r.values) for d in c.downloads}
+        problems += ["[V2] Reference %r downloads %s, which the crawler reads too: a file cannot verify itself, use another source."
+                     % (r.name, d.url) for d in r.downloads if d.url in own]
+        if not (r.values and r.downloads and 0 <= r.tolerance < 1 and 0 < r.min_agreement <= 1):
+            problems.append("[V3] Reference %r needs values, downloads, a tolerance from 0 to below 1 and a min_agreement above 0 up to 1."
+                            % r.name)
+        problems += _check_downloads("Reference %r" % r.name, r.downloads)
+    return problems
+
+
 def _load_toml(path: str):
     try:
         import tomllib  # Python 3.11+
@@ -245,11 +271,11 @@ def _check_mise(crawlers: Sequence[Crawler], mise_toml: str) -> list[str]:
     return problems
 
 
-def validate(fields: Sequence[Field], crawlers: Sequence[Crawler],
-             mise_toml: str | None, history_fields: Sequence[Field] = ()) -> list[str]:
+def validate(fields: Sequence[Field], crawlers: Sequence[Crawler], mise_toml: str | None,
+             history_fields: Sequence[Field] = (), references: Sequence[Reference] = ()) -> list[str]:
     """
-    Every problem of the catalogs, the crawlers, the claims and (unless ``mise_toml`` is None) the mise
-    tasks. History crawlers claim from ``history_fields``, the other crawlers from ``fields``.
+    Every problem of the catalogs, the crawlers, the claims, the references and (unless ``mise_toml`` is None)
+    the mise tasks. History crawlers claim from ``history_fields``, the other crawlers from ``fields``.
     """
     main = [c for c in crawlers if not c.history]
     history = [c for c in crawlers if c.history]
@@ -260,13 +286,14 @@ def validate(fields: Sequence[Field], crawlers: Sequence[Crawler],
     problems += _check_crawlers(crawlers) + _check_claims(fields, main)
     if history_fields or history:
         problems += _check_claims(history_fields, history, HISTORY_CATALOG)
+    problems += _check_references(references, crawlers)
     if mise_toml is not None:
         problems += _check_mise(crawlers, mise_toml)
     return problems
 
 
-def require_valid(fields, crawlers, mise_toml, history_fields=()) -> None:
-    problems = validate(fields, crawlers, mise_toml, history_fields)
+def require_valid(fields, crawlers, mise_toml, history_fields=(), references=()) -> None:
+    problems = validate(fields, crawlers, mise_toml, history_fields, references)
     if problems:
         raise RegistryError(problems)
 

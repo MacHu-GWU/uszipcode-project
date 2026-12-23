@@ -17,11 +17,12 @@ if a module crosses these lines.
 
 | Where | What | Rule |
 |---|---|---|
-| `uszipcode/data/*.py` | **the functionality**: [`core`](core.py), [`checks`](checks.py), [`fetch`](fetch.py), [`updates`](updates.py), [`crawl`](crawl.py), [`build`](build.py), [`cli`](cli.py) | knows no data source and no column; only `fetch.py` opens a URL |
+| `uszipcode/data/*.py` | **the functionality**: [`core`](core.py), [`checks`](checks.py), [`fetch`](fetch.py), [`updates`](updates.py), [`crawl`](crawl.py), [`verify`](verify.py), [`build`](build.py), [`cli`](cli.py) | knows no data source and no column; only `fetch.py` opens a URL |
 | [`crawlers/`](crawlers) | **one module per data source**; [`__init__.py`](crawlers/__init__.py) holds `CRAWLERS`, the registry | downloads and parses; claims Fields by their modules; cannot open a URL and never reads a value |
 | [`fields/`](fields) | **one module per Field or per group of Fields**; [`__init__.py`](fields/__init__.py) holds `FIELDS`, the catalog | says what the column is and how to read it from a source row; imports only `core` |
 | [`fields/history/`](fields/history) | the same for the history Fields; [`__init__.py`](fields/history/__init__.py) holds `HISTORY_FIELDS` | the same rules |
-| [`__main__.py`](__main__.py) | joins the three | the only place that does |
+| [`references/`](references) | **a second official source for a Field**, one module per Field; [`__init__.py`](references/__init__.py) holds `REFERENCES` | downloads and parses, like a crawler; `pipeline-verify` compares it with the crawler output |
+| [`__main__.py`](__main__.py) | joins them | the only place that does |
 | [`keys.py`](keys.py), [`zipcodes.py`](zipcodes.py) | the two API keys, each defined once, and the form of a ZIP | what the crawlers and `zipcode_universe` share |
 | [`zipcode_universe/`](zipcode_universe/README.md) | builds the list of PKs; its files are downloaded by `fetch.py` too | the functionality does not import it |
 
@@ -34,6 +35,7 @@ if a module crosses these lines.
 | **Source row** | one row of a data source under its own column names, e.g. `{"P1_001N": "32612"}` |
 | **Crawler** | a name, the Fields it claims, the files it downloads and a pure `parse()` that yields `(zipcode, source row)`. Every Field is claimed by exactly one crawler |
 | **Edition** | a source that puts every year under its own URL: its name, the year in use and the URL with `{year}` in it. `pipeline-updates` asks for the years after the one in use |
+| **Reference** | a second official source of a Field, never a file its crawler reads: its download, a `parse()`, how to read the value, and how exact the agreement must be. `pipeline-verify` compares it ZIP by ZIP with the crawler output. `land_area_in_sqmi` and `median_household_income` have one so far |
 | **Derived Field** | a Field with `inputs`: other Fields earlier in the catalog. No crawler claims it; `build` computes it after the join (e.g. `population_density`) |
 | **History Field** | a Field of the second catalog, `HISTORY_FIELDS`, claimed by a history crawler (`history=True`). A history crawler has one row per ZIP and year, and adds a `year` column to its source rows. In the database a history Field `x` is one column, `x_by_year`: the values of the ZIP by year, as JSON |
 | **Compressed Field** | a `str` Field with `compressed=True` (the boundary): text in the crawler output, a zlib BLOB in the database |
@@ -93,17 +95,18 @@ mise run pipeline-setup
 | Command | What it does |
 |---|---|
 | `mise run pipeline-check` | checks the catalog, the claims and the tasks; prints the catalog |
-| `mise run crawler-<name>` | runs one crawler, e.g. `mise run crawler-census-dhc` (cached download) |
+| `mise run crawler-<name>` | runs one crawler, e.g. `mise run crawler-census-dhc` (cached download), and says what changed in its output: new and gone rows, and the number of changed values of each Field |
 | `mise run crawler-<name> -- --refresh` | asks the servers first, and downloads and runs only if a file changed (see [Politeness](#politeness)); add `--force` to download everything again |
 | `mise run pipeline-updates` | asks the sources whether there is something new: a later edition or a changed file. It downloads nothing and needs no key; `-- NAME` asks for one crawler or Field (see [Update the data](#update-the-data)) |
+| `mise run pipeline-verify` | compares the crawler outputs with a second official source (see [Verify the data](#verify-the-data)); `-- NAME` for one crawler or Field |
 | `mise run crawl-all` | runs every crawler, one after another, and stops at the first failure |
 | `mise run pipeline-build` | builds the database for the demo PK set |
 | `mise run pipeline-build -- --pk-set full` | builds it for all 42,730 ZIPs (or `--pk-set path/to/pks.csv`; the file may not be named `demo.csv` or `full.csv`) |
 | `mise run pipeline-test` | runs the offline tests (no network) |
 
 Without mise, `pip install -e ".[data]"` installs pytest (with the library and its requirements), and the
-same commands are `python -m uszipcode.data check | crawl NAME | crawl --all | updates [NAME] | build`, run from
-the repository root. Exit codes: 0 success, 2 registry / contract / PK-set problems, 1 download
+same commands are `python -m uszipcode.data check | crawl NAME | crawl --all | updates [NAME] | verify [NAME] | build`,
+run from the repository root. Exit codes: 0 success, 2 registry / contract / PK-set / verification problems, 1 download
 and file problems. Expected errors print one message without a traceback.
 
 Five crawlers need a free key, so `crawl-all` needs both keys:
@@ -122,7 +125,8 @@ cannot be imported. The pipeline does not need the search engine and runs as usu
 
 Files (all in `data_pipeline/` at the repository root, outside the package):
 
-- `data_pipeline/.cache/crawlers/<name>/`: raw downloads and `manifest.json` (url, bytes, sha256, time); ignored by git
+- `data_pipeline/.cache/crawlers/<name>/`: raw downloads and `manifest.json` (url, bytes, sha256, time), also those of
+  the references in `verify-<field>/`; ignored by git
 - `data_pipeline/output/crawlers/<name>.csv` and `.json`: one row per ZIP (or ZIP and year) in the source; ignored by git
 - `data_pipeline/output/db_<set>.sqlite`: the database; ignored by git
 - `data_pipeline/output/db_<set>_simple.sqlite`: the simple release, a part of its columns; ignored by git
@@ -295,8 +299,9 @@ with how to fix it:
 | F1-F11 | Field names are snake_case, `zipcode` (and `year` for a history Field) is reserved, no duplicates, dtype is `int`/`float`/`str`, a description is given, an `extract` is given, the database fits SQLite's 2,000 columns (F7); only a `str` Field of `FIELDS` is compressed (F8); no history column `<field>_by_year` has the name of a Field (F9); no history Field is marked `simple` (F10); the limits of a validator belong to an `int` or `float` Field and allow at least one value, and a derived Field expects no number of values (F11) |
 | C1-C9 | crawler names are kebab-case and unique; a crawler claims Fields and declares 1 to 100 downloads; filenames are safe and unique; URLs are `https://` and hold no key; a Secret is well formed; no URL is downloaded by two crawlers, except that a history crawler may download a file of one other crawler too (it cannot claim Fields of the main table, so `irs-soi` and `irs-soi-history` both read the latest IRS file) (C8); the year of an Edition is the one its crawler downloads (C9) |
 | K1-K5 | every claim names a Field of the catalog (with "did you mean"; history crawlers claim from `HISTORY_FIELDS`), no Field is claimed twice, **no Field is left unclaimed** unless it is derived; a derived Field is claimed by no crawler (K4) and derives only from Fields before it in `FIELDS` (K5) |
+| V1-V3 | (`check` and `verify` only) a Reference has values for Fields that a crawler fills (V1), downloads no file that this crawler reads (V2), and has a possible tolerance and agreement (V3); its downloads follow C5-C7 |
 | M0-M2 | `mise.toml` is valid, every crawler has its `crawler-<name>` task (the check prints the block to add), no task points to a missing crawler |
-| L1 | (`check` only) every module of `fields/` and `crawlers/` is listed in its package's `MODULES` |
+| L1 | (`check` only) every module of `fields/`, `crawlers/` and `references/` is listed in its package's `MODULES` |
 
 Before anything is written, the values read from the source rows are checked against the output contract:
 
@@ -461,7 +466,41 @@ The year of a source is one constant at the top of its crawler; the URLs and the
 
 A test fails if only one of two paired constants is changed. The crawler checks the new file before it replaces the
 old output (rules D1-D9): a renamed column, another unit or half a file stops it. Then
-`mise run pipeline-build` puts the new values into the database.
+[verify the data](#verify-the-data), and `mise run pipeline-build` puts the new values into the database.
+
+## Verify the data
+
+A crawler can write wrong values that look right: the next column of the table, the file of last year, or values one
+row off all have the right type and size. So a Field can name a second official source, its Reference, and
+
+```
+mise run pipeline-verify
+```
+
+compares the two ZIP by ZIP (`-- NAME` for one crawler or Field). It prints the share of ZIPs that agree and the largest
+differences. It fails, with exit code 2, if fewer agree than the Reference asks for. The first run downloads the second
+source (18 MB and 7 MB, no key).
+
+| Field | Its crawler reads | Compared with | Must agree | Agreed on 2026-12-22 |
+|---|---|---|---|---|
+| `median_household_income`, `median_household_income_moe` and the latest year of their history | the Census Data API | the ACS Summary File, one text file for the whole country | all, exactly | 30,547 of 30,547 incomes and 30,414 of 30,414 margins of error |
+| `land_area_in_sqmi` | the Census Gazetteer, in square miles | the 2020 Census relationship file, in square meters | 98%, within 1%: the Census corrects water and land every year | 33,606 of 33,791 (99.45%) |
+
+To see what it finds, the real values (incomes of 2020-2024, areas of the 2025 Gazetteer) were broken on purpose. The
+validators of `crawl` stop some of these mistakes, `pipeline-verify` all of them:
+
+| Mistake | `crawl` | `pipeline-verify` |
+|---|---|---|
+| incomes one row off | does not notice | 0.05% agree |
+| incomes of the year before | does not notice | 0.37% agree |
+| margin of error instead of the income | stops (D8) | 0% agree |
+| one income wrong by one dollar | does not notice | 99.99% agree, 100% needed |
+| areas one row off | does not notice | 0.72% agree |
+| water area instead of land area | does not notice | 0.03% agree |
+| areas in km2 | stops (D8) | 0% agree |
+| 1,000 areas missing | stops (D9) | 96.5% agree, 98% needed |
+
+Two sources of the same agency can share a mistake; this is a check of the pipeline, not of the Census.
 
 ## Add a column
 

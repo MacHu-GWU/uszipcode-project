@@ -266,6 +266,25 @@ def _claims(crawler: Crawler, catalog: dict[str, Field]) -> list[dict]:
     return [{"name": n, "dtype": catalog[n].dtype.__name__} for n in crawler.fields]
 
 
+def _changes(crawler: Crawler, catalog: dict[str, Field], records: Sequence[tuple], out_dir: str) -> dict | None:
+    """
+    How ``records`` differ from the output on disk: the number of new and gone rows, and for every Field with
+    changes how many values of the other rows changed, the most first. None if there is no output of these
+    Fields yet.
+    """
+    try:
+        old = read_output(crawler, catalog, out_dir)
+    except PipelineError:
+        return None
+    new = dict(records)
+    both = [(old[key].values(), new[key]) for key in old.keys() & new.keys()]
+    changed = collections.Counter()
+    for before, after in both:
+        changed.update(name for name, x, y in zip(crawler.fields, before, after) if x != y)
+    names = sorted((name for name in crawler.fields if changed[name]), key=lambda name: -changed[name])
+    return {"new": len(new) - len(both), "gone": len(old) - len(both), "values": {name: changed[name] for name in names}}
+
+
 def _is_current(crawler: Crawler, catalog: dict[str, Field], downloads: dict, out_dir: str) -> bool:
     """Whether the output on disk was made from these very downloads, for the Fields claimed now."""
     if not all(os.path.exists(p) for p in output_paths(crawler, out_dir)):
@@ -295,6 +314,7 @@ def run_crawler(crawler: Crawler, fields: Sequence[Field], paths: Paths,
         raise
     except Exception as e:  # a parser bug or a changed source format
         raise ContractError("crawler %r: parse() failed: %s: %s" % (crawler.name, type(e).__name__, e)) from e
+    changes = _changes(crawler, catalog, records, paths.crawler_out_dir)
     meta = dict(stats, crawler=crawler.name, fields=_claims(crawler, catalog), downloads=downloads)
     path = write_output(crawler, records, meta, paths.crawler_out_dir)
-    return dict(summary, rows=stats["rows"], skipped_keys=stats["skipped_keys"], path=path)
+    return dict(summary, rows=stats["rows"], skipped_keys=stats["skipped_keys"], path=path, changes=changes)

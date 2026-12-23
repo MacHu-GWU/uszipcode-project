@@ -173,11 +173,12 @@ def test_names(world, capsys):
 def test_refresh_runs_only_what_changed(world, capsys):
     paths, opener = world
     assert _run(paths, "crawl", "files") == 0
-    capsys.readouterr()
+    assert capsys.readouterr().out.count("\n") == 1  # the first run has nothing to compare with
     assert _run(paths, "crawl", "files", "--refresh") == 0
     assert capsys.readouterr().out.startswith("files: nothing changed at the source (2 request(s)), so nothing to run; 1 rows stay in ")
     assert opener.calls == []
     opener.etag = '"new"'
     assert _run(paths, "crawl", "files", "--refresh") == 0
-    assert "files: 2 file(s) (downloaded now, 4 request(s)), 1 rows" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "files: 2 file(s) (downloaded now, 4 request(s)), 1 rows" in out and out.endswith("\n  the same values as before\n")
     assert len(opener.calls) == 2

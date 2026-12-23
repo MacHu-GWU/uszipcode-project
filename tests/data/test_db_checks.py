@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 
 """
-The checks: every rule F1-F11, C1-C9, K1-K5 and M0-M2 fails on its own example,
+The checks: every rule F1-F11, C1-C9, K1-K5, V1-V3 and M0-M2 fails on its own example,
 and the real registry passes.
 """
 
@@ -12,14 +12,17 @@ import pytest
 from uszipcode.data import crawlers, fields
 from uszipcode.data.checks import require_valid, task_command, validate
 from uszipcode.data.cli import main
-from uszipcode.data.core import Crawler, Download, Edition, Field, Paths, RegistryError, Secret, Validator, column
+from uszipcode.data.core import (
+    Crawler, Download, Edition, Field, Paths, Reference, RegistryError, Secret, Validator, column,
+)
 from uszipcode.data.crawlers import CRAWLERS
 from uszipcode.data.fields import FIELDS, history
 from uszipcode.data.fields.history import HISTORY_FIELDS
+from uszipcode.data.references import REFERENCES
 
 
 def test_real_registry_is_valid():
-    assert validate(FIELDS, CRAWLERS, Paths.default().mise_toml, HISTORY_FIELDS) == []
+    assert validate(FIELDS, CRAWLERS, Paths.default().mise_toml, HISTORY_FIELDS, REFERENCES) == []
 
 
 def test_check_prints_the_catalog(capsys):
@@ -212,6 +215,26 @@ def test_check_fails_with_exit_code_2(tmp_path, capsys):
     assert "registry check failed: 1 problem(s)" in err and "[M1] Crawler '%s' has no mise task" % CRAWLERS[-1].name in err
     assert main(["crawl", CRAWLERS[-1].name], FIELDS, CRAWLERS, **kw) == 2  # crawl and build check first
     assert main(["build"], FIELDS, CRAWLERS, **kw) == 2
+
+
+def _reference(name="a", url="https://other.test/b.csv", **kw):
+    return Reference({name: column("x")}, (_download("b.csv", url),), _parse, "a second source", **kw)
+
+
+@pytest.mark.parametrize("reference, rule, text", [
+    (_reference("aa"), "V1", "Reference 'aa' has values for 'aa', which no crawler fills (did you mean 'a'?): fix the name."),
+    (_reference(url="https://data.test/src-a.csv"), "V2",
+     "Reference 'a' downloads https://data.test/src-a.csv, which the crawler reads too: a file cannot verify itself"),
+    (_reference(tolerance=-0.1), "V3", "Reference 'a' needs values, downloads, a tolerance from 0 to below 1"),
+    (_reference(min_agreement=0), "V3", "and a min_agreement above 0 up to 1."),
+    (Reference({"a": column("x")}, (), _parse, "a second source"), "V3", "Reference 'a' needs values, downloads"),
+    (Reference({}, (_download("b.csv"),), _parse, "a second source"), "V3", "Reference '' needs values, downloads"),
+    (_reference(url="http://other.test/b.csv"), "C6", "Reference 'a': URL http://other.test/b.csv must start with https://."),
+])
+def test_reference_rules(reference, rule, text):
+    assert validate(BASE_FIELDS, [_crawler()], None, references=[_reference()]) == []
+    problems = validate(BASE_FIELDS, [_crawler()], None, references=[reference])
+    assert any(p.startswith("[%s] " % rule) and text in p for p in problems), problems
 
 
 # --------------------------------------------------------------------------------------- history table

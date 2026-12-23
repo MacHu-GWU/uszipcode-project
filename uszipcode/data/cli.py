@@ -7,11 +7,13 @@ Command line of the database step (run from the repository root)::
     python -m uszipcode.data crawl NAME [--refresh] [--force]
     python -m uszipcode.data crawl --all [--refresh] [--force]
     python -m uszipcode.data updates [NAME ...]
+    python -m uszipcode.data verify [NAME ...]
     python -m uszipcode.data build [--pk-set demo|full|PATH]
 
 The mise tasks in ``mise.toml`` call these commands; ``mise run crawler-<name>``
-runs ``crawl <name>``. Exit codes: 0 success, 2 registry / contract / PK-set
-problems, 1 download and file problems. Expected errors print no traceback.
+runs ``crawl <name>``. Exit codes: 0 success, 2 registry / contract / PK-set /
+verification problems, 1 download and file problems. Expected errors print no
+traceback.
 
 This module knows no Field and no crawler: ``__main__.py`` passes them in.
 """
@@ -24,9 +26,13 @@ from collections.abc import Sequence
 
 from . import build as build_mod
 from . import updates
+from . import verify as verify_mod
 from .checks import crawlers_of, describe, require_valid, unlisted_modules, validate
 from .core import HISTORY_SUFFIX, Paths, PipelineError, RegistryError
 from .crawl import run_crawler
+
+
+MAX_CHANGED = 12  # Fields named in the line about what a run changed
 
 
 def _rel(path: str) -> str:
@@ -49,6 +55,8 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--force", action="store_true", help="with --refresh: download everything again, without asking")
     u = sub.add_parser("updates", help="ask the servers whether there is something new; downloads nothing")
     u.add_argument("names", nargs="*", metavar="NAME", help="crawlers or Fields (default: every crawler)")
+    v = sub.add_parser("verify", help="compare the crawler outputs with a second official source")
+    v.add_argument("names", nargs="*", metavar="NAME", help="crawlers or Fields (default: every Field with a reference)")
     b = sub.add_parser("build", help="join every crawler output onto a PK set")
     b.add_argument("--pk-set", default="demo", help="demo (default), full, or the path of a CSV with a zipcode column")
     return p
@@ -62,8 +70,20 @@ def _crawl_line(s: dict) -> str:
         how = "downloaded now, %d request(s)" % s["requests"]
     else:
         how = "cached %s, 0 requests; add -- --refresh to look for changed files" % ", ".join(s["fetched"])
-    return "%s: %d file(s) (%s), %d rows, %d skipped keys -> %s" % (
+    line = "%s: %d file(s) (%s), %d rows, %d skipped keys -> %s" % (
         s["crawler"], s["files"], how, s["rows"], s["skipped_keys"], _rel(s["path"]))
+    return line + ("\n  " + _changes(s["changes"]) if s["changes"] is not None else "")
+
+
+def _changes(changes: dict) -> str:
+    """What the run changed in the output, in one line."""
+    if not any(changes.values()):
+        return "the same values as before"
+    fields = ["%s %s" % (name, format(n, ",")) for name, n in changes["values"].items()]
+    if len(fields) > MAX_CHANGED:
+        fields = fields[:MAX_CHANGED] + ["and %d more Fields" % (len(fields) - MAX_CHANGED)]
+    return "changed: %s new rows, %s gone; values changed in the other rows: %s" % (
+        format(changes["new"], ","), format(changes["gone"], ","), ", ".join(fields) or "none")
 
 
 def _unknown(what: str, name: str, options: Sequence[str]) -> str:
@@ -71,18 +91,25 @@ def _unknown(what: str, name: str, options: Sequence[str]) -> str:
     return "unknown %s %r%s" % (what, name, " (did you mean %r?)" % close[0] if close else "")
 
 
+def _references_of(name: str, crawlers, references) -> list:
+    """The references for a name: those with values for the Field, or for a Field that the crawler fills."""
+    names = {name}.union(*(c.fields for c in crawlers if c.name == name))
+    return [r for r in references if names & set(r.values)]
+
+
 def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
-         packages: Sequence = (), history_fields=()) -> int:
+         packages: Sequence = (), history_fields=(), references=()) -> int:
     """
-    ``packages``: the Python packages of the Fields and crawlers, for rule L1 of ``check``.
+    ``packages``: the Python packages of the Fields, crawlers and references, for rule L1 of ``check``.
     ``history_fields``: the catalog of the history Fields, claimed by the history crawlers.
+    ``references``: the second sources that ``verify`` compares with.
     """
     paths = Paths.default() if paths is None else paths
     args = _parser().parse_args(argv)
     history = [c for c in crawlers if c.history]
     try:
         if args.command == "check":
-            problems = validate(fields, crawlers, paths.mise_toml, history_fields)
+            problems = validate(fields, crawlers, paths.mise_toml, history_fields, references)
             for package in packages:
                 problems += unlisted_modules(package)
             if problems:
@@ -136,6 +163,24 @@ def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
                 print(updates.describe(*report[-1]), flush=True)
             print(updates.summary(report))
             return 1 if any(updates.NO_ANSWER in found for _, found in report) else 0
+        if args.command == "verify":
+            require_valid(fields, crawlers, paths.mise_toml, history_fields, references)
+            selected = [] if args.names else list(references)
+            for name in args.names:
+                found = _references_of(name, crawlers, references)
+                if not found:
+                    known = [c.name for c in crawlers] + [f.name for f in (*fields, *history_fields)]
+                    print("no reference for %s yet: see \"Verify the data\" in uszipcode/data/README.md" % name
+                          if name in known else _unknown("crawler or Field", name, known) + "; `check` lists them",
+                          file=sys.stderr)
+                    return 2
+                selected += [r for r in found if r not in selected]
+            passed = True
+            for reference in selected:
+                results = verify_mod.verify(reference, fields, history_fields, crawlers, paths)
+                print(verify_mod.describe(reference, results), flush=True)
+                passed = passed and all(r.passed for r in results)
+            return 0 if passed else 2
         if args.command == "build":
             coverage = build_mod.build(fields, crawlers, paths, pk_set=args.pk_set, history_fields=history_fields)
             print(build_mod.describe_coverage(coverage))

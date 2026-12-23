@@ -5,11 +5,13 @@ crawl.py: the output contract (D1-D7; for D8 and D9 see test_db_validators.py), 
 files and run_crawler().
 """
 
+import dataclasses
 import os
 
 import pytest
 
 from uszipcode.data import fetch
+from uszipcode.data.cli import _changes
 from uszipcode.data.core import ContractError, Crawler, Download, Field, Paths, column, parse_int
 from uszipcode.data.crawl import check_rows, read_meta, read_output, run_crawler, write_output
 
@@ -180,6 +182,43 @@ def _parse_crash(files):
     raise KeyError("P1_001N")
 
 
+def test_a_run_says_what_it_changed(tmp_path, monkeypatch):
+    paths = Paths.under(str(tmp_path))
+    monkeypatch.setattr(fetch, "urlopen", FakeOpener({URL: b"anything"}))
+
+    def changes(*rows, crawler=_crawler(), fields=FIELDS):
+        return run_crawler(dataclasses.replace(crawler, parse=lambda files: rows), fields, paths)["changes"]
+
+    row = {"n": 1, "x": 0.5, "s": "a"}
+    first = [("10001", row), ("10002", row), ("10003", row)]
+    assert changes(*first) is None  # nothing to compare with
+    assert changes(*first) == {"new": 0, "gone": 0, "values": {}}
+    # 10001 is gone and 10004 is new; a value that became NULL has changed too; the most changed Field first
+    assert changes(("10002", dict(row, n=2, s="b")), ("10003", dict(row, n=None)), ("10004", row)) \
+        == {"new": 1, "gone": 1, "values": {"n": 2, "s": 1}}
+    changed = changes(("10002", {"n": 9, "x": 9, "s": "z"}), ("10003", dict(row, n=None)), ("10004", row))
+    assert list(changed["values"]) == ["n", "x", "s"]  # as often: in the order of the columns
+    # other Fields are claimed now: the old output cannot be compared
+    fewer = Crawler("src", ("n", "s"), (Download("src.csv", URL),), _parse_ok)
+    assert changes(("10002", row), crawler=fewer) is None
+    # a history crawler has one row per ZIP and year
+    history = dataclasses.replace(_crawler(name="src-history"), history=True)
+    rows = [("10001", dict(row, year=2023)), ("10001", dict(row, year=2024))]
+    assert changes(*rows, crawler=history) is None
+    assert changes(rows[0], ("10001", dict(row, year=2024, x=0.7)), ("10001", dict(row, year=2025)), crawler=history) \
+        == {"new": 1, "gone": 0, "values": {"x": 1}}
+
+
+def test_the_line_about_the_changes():
+    assert _changes({"new": 0, "gone": 0, "values": {}}) == "the same values as before"
+    assert _changes({"new": 1200, "gone": 0, "values": {}}) \
+        == "changed: 1,200 new rows, 0 gone; values changed in the other rows: none"
+    many = {"f%02d" % i: 5000 - i for i in range(15)}
+    assert _changes({"new": 0, "gone": 3, "values": many}) \
+        == ("changed: 0 new rows, 3 gone; values changed in the other rows: "
+            + ", ".join("f%02d %s" % (i, format(5000 - i, ",")) for i in range(12)) + ", and 3 more Fields")
+
+
 def test_run_crawler_writes_output_and_keeps_it_on_failure(tmp_path, monkeypatch):
     paths = Paths.under(str(tmp_path))
     opener = FakeOpener({URL: b"anything"})
@@ -203,6 +242,9 @@ def test_run_crawler_writes_output_and_keeps_it_on_failure(tmp_path, monkeypatch
     with open(csv_path, "rb") as fh:
         assert fh.read() == good
     assert len(opener.calls) == 1  # the failed runs used the cache
+
+    # the first run has nothing to compare with; the same rows again are no change
+    assert run_crawler(_crawler(_parse_ok), FIELDS, paths)["changes"] == {"new": 0, "gone": 0, "values": {}}
 
     # nothing changed at the source: the parser does not run again (this one would crash)
     summary = run_crawler(_crawler(_parse_crash), FIELDS, paths, refresh=True)

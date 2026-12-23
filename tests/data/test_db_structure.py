@@ -8,6 +8,7 @@ The shape of the code, so that it stays the same as more Fields and crawlers are
 - a crawler only downloads and parses: no network code; it claims Fields by module but never reads a value;
 - a Field module imports only ``core``, is named after its Field and carries examples that pass;
 - a history Field says which ZCTA set its years use, or that its ZIP is not a ZCTA;
+- a reference is named after its Field, imports only ``core`` and ``crawlers`` and cannot open a URL;
 - every module is listed in its package's ``MODULES``.
 """
 
@@ -18,7 +19,7 @@ import types
 
 import pytest
 
-from uszipcode.data import crawlers, fields
+from uszipcode.data import crawlers, fields, references
 from uszipcode.data.checks import unlisted_modules, validate
 from uszipcode.data.core import Crawler, Download, Field, column, parse_int
 from uszipcode.data.crawl import check_rows
@@ -90,6 +91,7 @@ def test_the_functionality_knows_no_crawler_and_no_field(name, path):
     for imported in _imports(path, DATABASE):
         assert not _inside(imported, DATABASE + ".crawlers"), (name, imported)
         assert not _inside(imported, DATABASE + ".fields"), (name, imported)
+        assert not _inside(imported, DATABASE + ".references"), (name, imported)
         assert not _inside(imported, DATABASE + ".zipcode_universe"), (name, imported)
 
 
@@ -121,6 +123,21 @@ def test_a_field_module_imports_only_core(name, path, package):
             assert imported == DATABASE + ".core" or imported.startswith(DATABASE + ".core."), (name, imported)
 
 
+@pytest.mark.parametrize("name, path", _modules(os.path.dirname(references.__file__)))
+def test_a_reference_only_downloads_and_parses(name, path):
+    for imported in _imports(path, DATABASE + ".references"):
+        assert imported.split(".")[0] not in NETWORK, (name, imported)
+        if _inside(imported, LIBRARY):
+            assert imported == DATABASE or any(_inside(imported, DATABASE + p) for p in (".core", ".crawlers")), (name, imported)
+
+
+@pytest.mark.parametrize("module", references.MODULES, ids=lambda m: m.__name__.rsplit(".", 1)[-1])
+def test_a_reference_module_is_named_after_its_field(module):
+    short = module.__name__.rsplit(".", 1)[-1]
+    assert module.REFERENCE.name == short
+    assert short in {m.__name__.rsplit(".", 1)[-1] for m in fields.MODULES + history.MODULES}
+
+
 @pytest.mark.parametrize("module", fields.MODULES + history.MODULES, ids=lambda m: m.__name__.split(".", 3)[-1])
 def test_a_field_module_is_named_after_its_field(module):
     short = module.__name__.rsplit(".", 1)[-1]
@@ -145,7 +162,7 @@ def test_every_history_field_says_which_zcta_set_its_years_use(field):
 
 
 def test_every_real_module_is_listed():
-    assert unlisted_modules(fields) == [] and unlisted_modules(history) == [] and unlisted_modules(crawlers) == []
+    assert [p for package in (fields, history, crawlers, references) for p in unlisted_modules(package)] == []
 
 
 def test_an_unlisted_module_is_reported(tmp_path):

@@ -10,6 +10,7 @@ Building blocks of the crawler registry. Nothing in this module does I/O.
 - :class:`Edition`: a source with one URL per year, to notice when the next year is published.
 - :class:`Crawler`: one data source: its name, the Fields it claims, its downloads
   and a pure ``parse()`` function that turns the downloaded files into source rows.
+- :class:`Reference`: a second official source of a Field, to verify what its crawler wrote.
 - :class:`Paths`: where caches, crawler outputs and databases live.
 - the errors raised by the pipeline, each with the exit code the CLI returns.
 """
@@ -169,6 +170,32 @@ class Crawler:
     description: str = ""
     history: bool = False
     editions: tuple[Edition, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class Reference:
+    """
+    A second official source of a Field, to ``verify`` the values its crawler wrote: always another file
+    than those the crawler reads (rule V2). ``parse`` is like that of a :class:`Crawler`, with one row per
+    ZIP, and ``values`` says how to read a value from such a row: ``{Field: extract}``, first the Field the
+    Reference is for, then the Fields next to it if the source has them too (a margin of error).
+
+    Two values agree if they differ by at most ``tolerance``, a share of the value of the Reference: 0 means
+    equal, 0.01 within 1%. The Field passes if at least the share ``min_agreement`` agrees, of all ZIPs that
+    have a value here or there.
+    """
+
+    values: Mapping[str, Callable[[SourceRow], Any]]
+    downloads: tuple[Download, ...]
+    parse: Callable[[dict[str, str]], Iterable[Row]]
+    description: str
+    tolerance: float = 0.0
+    min_agreement: float = 1.0
+
+    @property
+    def name(self) -> str:
+        """The Field it is for; also the name of its module in ``references/``."""
+        return next(iter(self.values), "")
 
 
 @dataclasses.dataclass(frozen=True)

@@ -3,6 +3,7 @@
 #   mise run pipeline-check          check the Field catalog, the claims and these tasks
 #   mise run pipeline-updates        ask the sources whether there is something new (add -- NAME for one crawler or Field)
 #   mise run crawler-<name>          re-run one crawler (cached download; add -- --refresh to look for changed files first)
+#   mise run pipeline-verify         compare the crawler outputs with a second official source (add -- NAME for one)
 #   mise run pipeline-build          build the database for the demo PK set (add -- --pk-set full for all ZIPs)
 # Every crawler registered in uszipcode/data/crawlers/__init__.py needs a crawler-<name> task below;
 # `mise run pipeline-check` fails and prints the block to add when one is missing.
@@ -33,6 +34,10 @@ run = "python -m pytest tests/data -q"
 [tasks.pipeline-updates]
 description = "Ask the sources whether a new edition or a changed file is there (downloads nothing, needs no key)"
 run = "python -m uszipcode.data updates"
+
+[tasks.pipeline-verify]
+description = "Compare the crawler outputs with a second official source, ZIP by ZIP"
+run = "python -m uszipcode.data verify"
 
 [tasks.crawl-all]
 description = "Run every crawler, one after another"

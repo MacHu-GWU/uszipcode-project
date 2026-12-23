@@ -17,7 +17,7 @@ if a module crosses these lines.
 
 | Where | What | Rule |
 |---|---|---|
-| `uszipcode/data/*.py` | **the functionality**: [`core`](core.py), [`checks`](checks.py), [`fetch`](fetch.py), [`updates`](updates.py), [`crawl`](crawl.py), [`verify`](verify.py), [`build`](build.py), [`cli`](cli.py) | knows no data source and no column; only `fetch.py` opens a URL |
+| `uszipcode/data/*.py` | **the functionality**: [`core`](core.py), [`checks`](checks.py), [`fetch`](fetch.py), [`updates`](updates.py), [`crawl`](crawl.py), [`verify`](verify.py), [`build`](build.py), [`documents`](documents.py), [`cli`](cli.py) | knows no data source and no column; only `fetch.py` opens a URL |
 | [`crawlers/`](crawlers) | **one module per data source**; [`__init__.py`](crawlers/__init__.py) holds `CRAWLERS`, the registry | downloads and parses; claims Fields by their modules; cannot open a URL and never reads a value |
 | [`fields/`](fields) | **one module per Field or per group of Fields**; [`__init__.py`](fields/__init__.py) holds `FIELDS`, the catalog | says what the column is and how to read it from a source row; imports only `core` |
 | [`fields/history/`](fields/history) | the same for the history Fields; [`__init__.py`](fields/history/__init__.py) holds `HISTORY_FIELDS` | the same rules |
@@ -80,6 +80,31 @@ A crawler claims Fields by their modules, so a typo is an import error
 fields=field_names(bounds, polygon),
 ```
 
+## The four parts of a Field
+
+Sources change, and so do the people who look after them. So everything needed to keep a Field up to date is next to its code,
+in four parts. What a program can decide is code with a command. What has to be known or judged is in a short note per Field, one
+page with the same four sections, and the way through a whole task is a SKILL.
+
+| Part | Code | Command |
+|---|---|---|
+| 1. Definition: what it means, its type, its validator | `fields/<name>.py` | `mise run pipeline-check` |
+| 2. Crawler: how to get it, the pitfalls | `crawlers/<source>.py` | `mise run crawler-<source>` |
+| 3. Updates: ask before downloading | the `Edition` in the crawler | `mise run pipeline-updates -- <name>` |
+| 4. Verification: compare with a second source | `references/<name>.py` | `mise run pipeline-verify -- <name>` |
+
+Two of the 52 Field modules have all four parts and a note so far (`pipeline-check` counts them):
+[`land_area_in_sqmi`](fields/land_area_in_sqmi.md) and [`median_household_income`](fields/median_household_income.md).
+
+| SKILL | For |
+|---|---|
+| [`update-data`](../../.claude/skills/update-data/SKILL.md) | a new edition of a source, and the check once a quarter |
+| [`fix-source`](../../.claude/skills/fix-source/SKILL.md) | a source changed and a command fails |
+| [`add-field`](../../.claude/skills/add-field/SKILL.md) | a new column or source, or completing one of the other 50 |
+
+The SKILLs are written for an AI agent (Claude Code finds them by itself in `.claude/skills/`) and read just as well by a person.
+`pipeline-check` fails if a note or SKILL links to a file or names a task that does not exist.
+
 ## Run
 
 The tasks are in [`mise.toml`](../../mise.toml) at the repository root. It pins Python 3.12; the pipeline
@@ -94,9 +119,9 @@ mise run pipeline-setup
 
 | Command | What it does |
 |---|---|
-| `mise run pipeline-check` | checks the catalog, the claims and the tasks; prints the catalog |
+| `mise run pipeline-check` | checks the catalog, the claims, the tasks and the documents; prints the catalog |
 | `mise run crawler-<name>` | runs one crawler, e.g. `mise run crawler-census-dhc` (cached download), and says what changed in its output: new and gone rows, and the number of changed values of each Field |
-| `mise run crawler-<name> -- --refresh` | asks the servers first, and downloads and runs only if a file changed (see [Politeness](#politeness)); add `--force` to download everything again |
+| `mise run crawler-<name> -- --refresh` | asks the servers first, and downloads and runs only if a file changed (see [Politeness](#politeness)). After a change in the code, run it without `--refresh`. Add `--force` to download everything again |
 | `mise run pipeline-updates` | asks the sources whether there is something new: a later edition or a changed file. It downloads nothing and needs no key; `-- NAME` asks for one crawler or Field (see [Update the data](#update-the-data)) |
 | `mise run pipeline-verify` | compares the crawler outputs with a second official source (see [Verify the data](#verify-the-data)); `-- NAME` for one crawler or Field |
 | `mise run crawl-all` | runs every crawler, one after another, and stops at the first failure |
@@ -301,6 +326,7 @@ with how to fix it:
 | K1-K5 | every claim names a Field of the catalog (with "did you mean"; history crawlers claim from `HISTORY_FIELDS`), no Field is claimed twice, **no Field is left unclaimed** unless it is derived; a derived Field is claimed by no crawler (K4) and derives only from Fields before it in `FIELDS` (K5) |
 | V1-V3 | (`check` and `verify` only) a Reference has values for Fields that a crawler fills (V1), downloads no file that this crawler reads (V2), and has a possible tolerance and agreement (V3); its downloads follow C5-C7 |
 | M0-M2 | `mise.toml` is valid, every crawler has its `crawler-<name>` task (the check prints the block to add), no task points to a missing crawler |
+| N1-N4 | (`check` only) a note has the name of the module next to it and a SKILL that of its folder (N1), a note has its four sections and a SKILL a description (N2), every relative link leads to a file (N3) and every `mise run` names a task (N4), in the notes, the SKILLs and the READMEs |
 | L1 | (`check` only) every module of `fields/`, `crawlers/` and `references/` is listed in its package's `MODULES` |
 
 Before anything is written, the values read from the source rows are checked against the output contract:
@@ -435,7 +461,8 @@ The registry is not tied to these numbers: the tests build fake registries of 1 
 
 ## Update the data
 
-Nothing runs by itself. Once a quarter, ask what is new:
+Nothing runs by itself. The SKILL [`update-data`](../../.claude/skills/update-data/SKILL.md) has the whole way. Once a quarter, ask
+what is new:
 
 ```
 mise run pipeline-updates
@@ -468,6 +495,9 @@ A test fails if only one of two paired constants is changed. The crawler checks 
 old output (rules D1-D9): a renamed column, another unit or half a file stops it. Then
 [verify the data](#verify-the-data), and `mise run pipeline-build` puts the new values into the database.
 
+The list of ZIP codes itself, the PKs, is not part of this: [`zipcode_universe`](zipcode_universe/README.md) has its own sources
+and is run on its own.
+
 ## Verify the data
 
 A crawler can write wrong values that look right: the next column of the table, the file of last year, or values one
@@ -481,10 +511,12 @@ compares the two ZIP by ZIP (`-- NAME` for one crawler or Field). It prints the 
 differences. It fails, with exit code 2, if fewer agree than the Reference asks for. The first run downloads the second
 source (18 MB and 7 MB, no key).
 
-| Field | Its crawler reads | Compared with | Must agree | Agreed on 2026-12-22 |
-|---|---|---|---|---|
-| `median_household_income`, `median_household_income_moe` and the latest year of their history | the Census Data API | the ACS Summary File, one text file for the whole country | all, exactly | 30,547 of 30,547 incomes and 30,414 of 30,414 margins of error |
-| `land_area_in_sqmi` | the Census Gazetteer, in square miles | the 2020 Census relationship file, in square meters | 98%, within 1%: the Census corrects water and land every year | 33,606 of 33,791 (99.45%) |
+| Field | Its crawler reads | Compared with | Must agree |
+|---|---|---|---|
+| `median_household_income`, `median_household_income_moe` and the latest year of their history | the Census Data API | the ACS Summary File, one text file for the whole country | all, exactly |
+| `land_area_in_sqmi` | the Census Gazetteer, in square miles | the 2020 Census relationship file, in square meters | 98%, within 1%: the Census corrects water and land every year |
+
+How many agreed the last time is in section 4 of the note of each Field.
 
 To see what it finds, the real values (incomes of 2020-2024, areas of the 2025 Gazetteer) were broken on purpose. The
 validators of `crawl` stop some of these mistakes, `pipeline-verify` all of them:
@@ -504,7 +536,8 @@ Two sources of the same agency can share a mistake; this is a check of the pipel
 
 ## Add a column
 
-**From a source that already has a crawler** (for example, another DHC variable):
+The SKILL [`add-field`](../../.claude/skills/add-field/SKILL.md) has the whole way, with the second source and the note. The steps
+for the code, **from a source that already has a crawler** (for example, another DHC variable):
 
 1. Add `fields/<name>.py` (copy [`land_area_in_sqmi.py`](fields/land_area_in_sqmi.py)), with examples of
    the source row and a validator. Choose limits that every correct value meets and a broken column does not

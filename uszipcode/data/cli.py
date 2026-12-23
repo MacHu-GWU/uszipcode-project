@@ -25,9 +25,11 @@ import sys
 from collections.abc import Sequence
 
 from . import build as build_mod
-from . import updates
+from . import documents, updates
 from . import verify as verify_mod
-from .checks import crawlers_of, describe, require_valid, unlisted_modules, validate
+from .checks import (
+    complete_modules, crawlers_of, describe, field_modules, require_valid, task_names, unlisted_modules, validate,
+)
 from .core import HISTORY_SUFFIX, Paths, PipelineError, RegistryError
 from .crawl import run_crawler
 
@@ -112,6 +114,8 @@ def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
             problems = validate(fields, crawlers, paths.mise_toml, history_fields, references)
             for package in packages:
                 problems += unlisted_modules(package)
+            root = os.path.dirname(paths.mise_toml)
+            problems += documents.check(root, task_names(paths.mise_toml))
             if problems:
                 raise RegistryError(problems)
             n_derived = sum(1 for f in fields if f.inputs)
@@ -125,6 +129,11 @@ def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
             simple = [f.name for f in fields if f.simple]
             if simple:
                 print("Simple release: zipcode and %d of the %d Fields: %s." % (len(simple), len(fields), ", ".join(simple)))
+            modules = field_modules(packages)
+            if modules:
+                complete = complete_modules(modules, references, documents.noted(root))
+                print("Field modules with a validator, a second source and a note: %d of %d%s."
+                      % (len(complete), len(modules), ": " + ", ".join(complete) if complete else ""))
             return 0
         if args.command == "crawl":
             if bool(args.name) == bool(args.all):

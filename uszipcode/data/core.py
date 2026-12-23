@@ -7,6 +7,7 @@ Building blocks of the crawler registry. Nothing in this module does I/O.
   row of its source. Each Field lives in its own module in ``fields/``.
 - :class:`Validator`: what a correct column of a Field looks like.
 - :class:`Download`: one file a crawler fetches, optionally with a :class:`Secret`.
+- :class:`Edition`: a source with one URL per year, to notice when the next year is published.
 - :class:`Crawler`: one data source: its name, the Fields it claims, its downloads
   and a pure ``parse()`` function that turns the downloaded files into source rows.
 - :class:`Paths`: where caches, crawler outputs and databases live.
@@ -123,6 +124,23 @@ class Download:
     secret: Secret | None = None
 
 
+@dataclasses.dataclass(frozen=True)
+class Edition:
+    """
+    A source that puts every edition under its own URL, usually one per year. The file of ``year`` never says
+    that there is a later one, so ``updates`` asks for the URLs of the years after it: they answer 404 until
+    they are published. ``url`` holds ``{year}`` or ``{yy:02d}``; for ``year`` it is the beginning of the URL
+    of one of the crawler's downloads (rule C9), so the two cannot drift apart.
+    """
+
+    name: str  # e.g. "Census Gazetteer"
+    year: int  # the edition in use
+    url: str
+
+    def url_of(self, year: int) -> str:
+        return self.url.format(year=year, yy=year % 100)
+
+
 #: what ``Crawler.parse`` yields: (key in the source, source row)
 Row = tuple[str, SourceRow]
 
@@ -140,6 +158,8 @@ class Crawler:
     A history crawler (``history=True``) has one row per ZIP and year: each source
     row has a ``year`` column, and it claims Fields of ``HISTORY_FIELDS`` instead of
     ``FIELDS``. ``build`` folds the years of a ZIP into one JSON value per history Field.
+
+    ``editions`` are its sources that publish a new file every year.
     """
 
     name: str  # kebab-case; the mise task is crawler-<name>
@@ -148,6 +168,7 @@ class Crawler:
     parse: Callable[[dict[str, str]], Iterable[Row]]
     description: str = ""
     history: bool = False
+    editions: tuple[Edition, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)

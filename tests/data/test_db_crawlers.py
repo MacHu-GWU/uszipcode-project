@@ -387,6 +387,28 @@ def test_history_crawlers(tmp_path):
             assert sorted({y for _, y in values}) == list(range(2011, 2025)) and len(records) == 2 * 14
 
 
+def test_the_acs_history_ends_with_the_vintage_of_the_main_table():
+    assert census_acs5_history.LAST_YEAR == census_acs5.YEAR
+
+
+def test_every_yearly_source_has_its_edition():
+    """What ``updates`` asks for: without its edition, a new year of a source would never be noticed."""
+    editions = {c.name: [(e.name, e.year, e.url_of(e.year + 1)) for e in c.editions] for c in CRAWLERS}
+    acs = [("American Community Survey 5-year", census_acs5.YEAR,
+            "https://api.census.gov/data/%d/acs/acs5" % (census_acs5.YEAR + 1))]
+    irs = [("IRS SOI ZIP Code Data", irs_soi.YEAR,
+            "https://www.irs.gov/pub/irs-soi/%02dzpallnoagi.csv" % (irs_soi.YEAR % 100 + 1))]
+    assert editions["census-acs5"] == editions["census-acs5-history"] == acs
+    assert editions["irs-soi"] == editions["irs-soi-history"] == irs
+    assert [(name, year) for name, year, _ in editions["zip-basics"]] == [
+        ("Census Gazetteer, ZCTA file", zip_basics.GAZETTEER_YEAR),
+        ("Census Gazetteer, counties file", zip_basics.GAZETTEER_YEAR),
+        ("Census ZIP Code Business Patterns", zip_basics.ZBP_YEAR)]
+    assert [year for _, year, _ in editions["zcta-geometry"]] == [zcta_geometry.TIGER_YEAR]
+    # the next census is that of 2030
+    assert editions["census-dhc"] == editions["census-decennial"] == []
+
+
 def test_acs_vintage_is_in_the_urls_and_file_names():
     old = census_acs5.crawler_for(2023)
     assert all("/data/2023/acs/acs5?" in d.url and d.filename.startswith("acs5_2023_") for d in old.downloads)

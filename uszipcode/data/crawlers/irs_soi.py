@@ -13,7 +13,7 @@ case (the case of the header changes between years).
 
 import csv
 
-from ..core import Crawler, Download, field_names
+from ..core import Crawler, Download, Edition, field_names
 from ..fields import sources_of_household_income, household_investment_income, household_retirement_income
 
 YEAR = 2023
@@ -44,6 +44,7 @@ def crawler_for(year: int) -> Crawler:
         downloads=(Download(filename(year), URL.format(yy=year % 100), magic=b"STATEFIPS,"),),
         parse=parse_for(year),
         description="IRS SOI ZIP Code Data, tax year %d -> shares and averages of 11 income sources" % year,
+        editions=(Edition("IRS SOI ZIP Code Data", year, URL),),
     )
 
 

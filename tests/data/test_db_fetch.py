@@ -89,17 +89,77 @@ def test_changed_url_or_damaged_file_downloads_again(cache, opener):
     assert opener.urls == [URL, other, other]
 
 
-def test_refresh_guard(cache, opener, clock):
+def test_refresh_asks_first_and_downloads_only_a_changed_file(cache, opener, clock):
     fetch.fetch_all(_crawler(), cache)
+    before = _manifest(cache)
+    clock[0] = T0 + datetime.timedelta(hours=1)
+    assert fetch.fetch_all(_crawler(), cache, refresh=True)[1] == 1  # the question
+    assert opener.asked == [URL] and len(opener.calls) == 1 and _manifest(cache) == before
+    opener.served[URL], opener.etag = BODY + b"20037,2\n", '"new"'
+    files, requests = fetch.fetch_all(_crawler(), cache, refresh=True)  # changed: no need to wait 24 h
+    assert requests == 2 and len(opener.asked) == 2 and len(opener.calls) == 2
+    with open(files["a.csv"], "rb") as fh:
+        assert fh.read() == opener.served[URL]
+    assert _manifest(cache)["a.csv"]["etag"] == '"new"'
+    assert _manifest(cache)["a.csv"]["fetched_at_utc"] == "2026-10-30T09:00:00Z"
+    fetch.fetch_all(_crawler(), cache, refresh=True, force=True)
+    assert len(opener.asked) == 2 and len(opener.calls) == 3  # --force does not ask
+
+
+def test_refresh_guard_of_a_file_whose_server_says_nothing(cache, opener, clock):
+    opener.silent = {URL}
+    fetch.fetch_all(_crawler(), cache)
+    assert _manifest(cache)["a.csv"]["etag"] is None and _manifest(cache)["a.csv"]["last_modified"] is None
     clock[0] = T0 + datetime.timedelta(hours=3.2)
     with pytest.raises(DownloadError) as e:
         fetch.fetch_all(_crawler(), cache, refresh=True)
-    assert str(e.value) == ("src: last downloaded 2026-10-30T08:00:00Z (3.2 h ago); --refresh is allowed once "
-                            "per 24 h; add --force to download anyway")
+    assert str(e.value) == ("src: a.csv was downloaded 2026-10-30T08:00:00Z (3.2 h ago), and its server does not say "
+                            "whether it changed; --refresh downloads such a file once per 24 h; add --force to download anyway")
     assert fetch.fetch_all(_crawler(), cache, refresh=True, force=True)[1] == 1
     clock[0] = T0 + datetime.timedelta(hours=3.2 + 25)
     assert fetch.fetch_all(_crawler(), cache, refresh=True)[1] == 1
-    assert len(opener.calls) == 3
+    assert len(opener.calls) == 3 and opener.asked == []
+
+
+def test_refresh_stops_when_the_server_does_not_answer(cache, opener, clock, sleeps):
+    fetch.fetch_all(_crawler(), cache)
+    opener.script[URL] = [("http", 503)] * 3
+    with pytest.raises(DownloadError) as e:
+        fetch.fetch_all(_crawler(), cache, refresh=True)
+    assert str(e.value) == "no answer about %s (HTTP 503)" % URL
+    assert len(opener.asked) == 3 and len(opener.calls) == 1
+
+
+def test_ask(opener, sleeps, monkeypatch):
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    said = {"last_modified": "Thu, 01 Oct 2026 00:00:00 GMT", "etag": '"fake"'}
+    assert fetch.ask(URL) == said and sleeps == []
+    assert fetch.ask("https://data.test/2027/a.csv") is None  # 404: not published
+    assert sleeps == [fetch.ASK_INTERVAL_S]
+    opener.silent = {URL}
+    assert fetch.ask(URL) == {"last_modified": None, "etag": None}
+    del sleeps[:]
+    opener.silent = set()
+    opener.script[URL] = [("urlerror", "cannot reach %(url)s"), ("http", 429, "7")]
+    assert fetch.ask(URL) == said
+    assert sleeps == [0.5, 5, 0.5, 7, 0.5]  # before every question, and after each failure
+    opener.script[URL] = [("http", 403)] * 3  # an answer that will not change: no second question
+    with pytest.raises(DownloadError) as e:
+        fetch.ask(URL)
+    assert str(e.value) == "no answer about %s (HTTP 403)" % URL and len(opener.script[URL]) == 2
+    assert opener.calls == []  # nothing was downloaded
+
+
+@pytest.mark.parametrize("entry, now, same", [
+    ({"etag": '"a"', "last_modified": "x"}, {"etag": '"a"', "last_modified": "y"}, True),  # the ETag decides
+    ({"etag": '"a"', "last_modified": "x"}, {"etag": '"b"', "last_modified": "x"}, False),
+    ({"etag": None, "last_modified": "x"}, {"etag": '"b"', "last_modified": "x"}, True),
+    ({"etag": None, "last_modified": "x"}, {"etag": None, "last_modified": "y"}, False),
+    ({"etag": '"a"', "last_modified": None}, {"etag": None, "last_modified": "y"}, False),  # nothing to compare
+    ({"etag": '"a"', "last_modified": "x"}, None, False),  # the file is gone
+])
+def test_is_same(entry, now, same):
+    assert fetch.is_same(entry, now) is same
 
 
 def test_retries_on_503_with_backoff(cache, opener, sleeps):
@@ -252,6 +312,14 @@ def test_a_bearer_token_is_not_sent_to_another_host():
     assert same.get_header("Authorization") == "Bearer " + KEY
     for moved in (other, plain):
         assert moved.get_header("Authorization") is None and moved.get_header("User-agent") == fetch.USER_AGENT
+
+
+def test_a_question_stays_a_question_after_a_redirect():
+    request = urllib.request.Request("https://api.test/file", headers={"User-Agent": fetch.USER_AGENT}, method="HEAD")
+    moved = fetch._Redirects().redirect_request(request, None, 302, "Found", {}, "https://cdn.test/file")
+    assert moved.get_method() == "HEAD"
+    request = urllib.request.Request("https://api.test/file", headers={"User-Agent": fetch.USER_AGENT})
+    assert fetch._Redirects().redirect_request(request, None, 302, "Found", {}, "https://cdn.test/file").get_method() == "GET"
 
 
 def test_the_next_crawler_waits_too(cache, opener, sleeps):

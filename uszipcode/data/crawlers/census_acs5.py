@@ -15,7 +15,7 @@ To claim another variable, add it to ``REQUESTS`` and the Field's module to ``fi
 
 import json
 
-from ..core import Crawler, Download, field_names
+from ..core import Crawler, Download, Edition, field_names
 from ..keys import CENSUS_KEY
 from ..fields import (
     median_age, median_home_value, owner_occupied_home_values, year_housing_was_built,
@@ -26,7 +26,8 @@ from ..fields import (
 )
 
 YEAR = 2024
-URL = "https://api.census.gov/data/{year}/acs/acs5?get={variables}&for=zip%20code%20tabulation%20area:*"
+DATASET = "https://api.census.gov/data/{year}/acs/acs5"  # answers 404 until the vintage is published
+URL = DATASET + "?get={variables}&for=zip%20code%20tabulation%20area:*"
 KEY_COLUMN = "zip code tabulation area"
 
 
@@ -87,6 +88,7 @@ def crawler_for(year: int) -> Crawler:
         ),
         parse=parse_for(year),
         description="ACS %d-%d 5-year -> medians, poverty rate and 11 distributions" % (year - 4, year),
+        editions=(Edition("American Community Survey 5-year", year, DATASET),),
     )
 
 

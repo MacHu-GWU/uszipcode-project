@@ -1,7 +1,8 @@
 # Tasks of the uszipcode 3.0 data pipeline (code: uszipcode/data/, downloads and outputs: data_pipeline/).
 # Run them from anywhere in the repo:
 #   mise run pipeline-check          check the Field catalog, the claims and these tasks
-#   mise run crawler-<name>          re-run one crawler (cached download; add -- --refresh to download again)
+#   mise run pipeline-updates        ask the sources whether there is something new (add -- NAME for one crawler or Field)
+#   mise run crawler-<name>          re-run one crawler (cached download; add -- --refresh to look for changed files first)
 #   mise run pipeline-build          build the database for the demo PK set (add -- --pk-set full for all ZIPs)
 # Every crawler registered in uszipcode/data/crawlers/__init__.py needs a crawler-<name> task below;
 # `mise run pipeline-check` fails and prints the block to add when one is missing.
@@ -28,6 +29,10 @@ run = "python -m uszipcode.data check"
 [tasks.pipeline-test]
 description = "Run the offline tests of the data pipeline"
 run = "python -m pytest tests/data -q"
+
+[tasks.pipeline-updates]
+description = "Ask the sources whether a new edition or a changed file is there (downloads nothing, needs no key)"
+run = "python -m uszipcode.data updates"
 
 [tasks.crawl-all]
 description = "Run every crawler, one after another"

@@ -33,7 +33,7 @@ def test_the_real_documents_are_found():
     found = documents.find(ROOT)
     assert {"uszipcode/data/README.md", "data_pipeline/README.md"} < set(found)
     assert {p.split("/")[-2] for p in found if p.endswith("SKILL.md")} == {"add-field", "fix-source", "update-data"}
-    assert documents.noted(ROOT) == {"land_area_in_sqmi", "median_household_income"}
+    assert documents.noted(ROOT) == {"bounds", "land_area_in_sqmi", "median_household_income"}
 
 
 @pytest.mark.parametrize("name", sorted(documents.noted(ROOT)))
@@ -108,8 +108,9 @@ def test_check_reports_a_stale_document(tmp_path, capsys):
 def test_a_complete_field_has_every_part():
     modules = field_modules((fields, history))
     noted = documents.noted(ROOT)
-    assert complete_modules(modules, REFERENCES, noted) == ["land_area_in_sqmi", "median_household_income"]
+    assert complete_modules(modules, REFERENCES, noted) == ["land_area_in_sqmi", "bounds", "median_household_income"]
     assert len(modules["median_household_income"]) == 4  # the two columns and their history
+    assert len(modules["bounds"]) == 4  # one module, one note and one second source for the four edges
     assert complete_modules(modules, REFERENCES[:1], noted) == ["land_area_in_sqmi"]
     assert complete_modules(modules, REFERENCES, set()) == []
     assert all(isinstance(f.validator, Validator) for name in noted for f in modules[name])

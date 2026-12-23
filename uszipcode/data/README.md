@@ -21,7 +21,7 @@ if a module crosses these lines.
 | [`crawlers/`](crawlers) | **one module per data source**; [`__init__.py`](crawlers/__init__.py) holds `CRAWLERS`, the registry | downloads and parses; claims Fields by their modules; cannot open a URL and never reads a value |
 | [`fields/`](fields) | **one module per Field or per group of Fields**; [`__init__.py`](fields/__init__.py) holds `FIELDS`, the catalog | says what the column is and how to read it from a source row; imports only `core` |
 | [`fields/history/`](fields/history) | the same for the history Fields; [`__init__.py`](fields/history/__init__.py) holds `HISTORY_FIELDS` | the same rules |
-| [`references/`](references) | **a second official source for a Field**, one module per Field; [`__init__.py`](references/__init__.py) holds `REFERENCES` | downloads and parses, like a crawler; `pipeline-verify` compares it with the crawler output |
+| [`references/`](references) | **a second official source for a Field**, one module per Field module; [`__init__.py`](references/__init__.py) holds `REFERENCES` | downloads and parses, like a crawler; `pipeline-verify` compares it with the crawler output |
 | [`__main__.py`](__main__.py) | joins them | the only place that does |
 | [`keys.py`](keys.py), [`zipcodes.py`](zipcodes.py) | the two API keys, each defined once, and the form of a ZIP | what the crawlers and `zipcode_universe` share |
 | [`zipcode_universe/`](zipcode_universe/README.md) | builds the list of PKs; its files are downloaded by `fetch.py` too | the functionality does not import it |
@@ -35,7 +35,7 @@ if a module crosses these lines.
 | **Source row** | one row of a data source under its own column names, e.g. `{"P1_001N": "32612"}` |
 | **Crawler** | a name, the Fields it claims, the files it downloads and a pure `parse()` that yields `(zipcode, source row)`. Every Field is claimed by exactly one crawler |
 | **Edition** | a source that puts every year under its own URL: its name, the year in use and the URL with `{year}` in it. `pipeline-updates` asks for the years after the one in use |
-| **Reference** | a second official source of a Field, never a file its crawler reads: its download, a `parse()`, how to read the value, and how exact the agreement must be. `pipeline-verify` compares it ZIP by ZIP with the crawler output. `land_area_in_sqmi` and `median_household_income` have one so far |
+| **Reference** | a second official source of a Field, never a file its crawler reads: its download, a `parse()`, how to read the value (or a limit for it), and how exact the agreement must be. `pipeline-verify` compares it ZIP by ZIP with the crawler output. `land_area_in_sqmi`, the four `bounds_*` and `median_household_income` have one so far |
 | **Derived Field** | a Field with `inputs`: other Fields earlier in the catalog. No crawler claims it; `build` computes it after the join (e.g. `population_density`) |
 | **History Field** | a Field of the second catalog, `HISTORY_FIELDS`, claimed by a history crawler (`history=True`). A history crawler has one row per ZIP and year, and adds a `year` column to its source rows. In the database a history Field `x` is one column, `x_by_year`: the values of the ZIP by year, as JSON |
 | **Compressed Field** | a `str` Field with `compressed=True` (the boundary): text in the crawler output, a zlib BLOB in the database |
@@ -93,14 +93,15 @@ page with the same four sections, and the way through a whole task is a SKILL.
 | 3. Updates: ask before downloading | the `Edition` in the crawler | `mise run pipeline-updates -- <name>` |
 | 4. Verification: compare with a second source | `references/<name>.py` | `mise run pipeline-verify -- <name>` |
 
-Two of the 52 Field modules have all four parts and a note so far (`pipeline-check` counts them):
-[`land_area_in_sqmi`](fields/land_area_in_sqmi.md) and [`median_household_income`](fields/median_household_income.md).
+Three of the 52 Field modules have all four parts and a note so far (`pipeline-check` counts them):
+[`land_area_in_sqmi`](fields/land_area_in_sqmi.md), [`bounds`](fields/bounds.md) with its four columns, and
+[`median_household_income`](fields/median_household_income.md).
 
 | SKILL | For |
 |---|---|
 | [`update-data`](../../.claude/skills/update-data/SKILL.md) | a new edition of a source, and the check once a quarter |
 | [`fix-source`](../../.claude/skills/fix-source/SKILL.md) | a source changed and a command fails |
-| [`add-field`](../../.claude/skills/add-field/SKILL.md) | a new column or source, or completing one of the other 50 |
+| [`add-field`](../../.claude/skills/add-field/SKILL.md) | a new column or source, or completing one of the other 49 |
 
 The SKILLs are written for an AI agent (Claude Code finds them by itself in `.claude/skills/`) and read just as well by a person.
 `pipeline-check` fails if a note or SKILL links to a file or names a task that does not exist.
@@ -328,7 +329,7 @@ with how to fix it:
 | F1-F11 | Field names are snake_case, `zipcode` (and `year` for a history Field) is reserved, no duplicates, dtype is `int`/`float`/`str`, a description is given, an `extract` is given, the database fits SQLite's 2,000 columns (F7); only a `str` Field of `FIELDS` is compressed (F8); no history column `<field>_by_year` has the name of a Field (F9); no history Field is marked `simple` (F10); the limits of a validator belong to an `int` or `float` Field and allow at least one value, and a derived Field expects no number of values (F11) |
 | C1-C9 | crawler names are kebab-case and unique; a crawler claims Fields and declares 1 to 100 downloads; filenames are safe and unique; URLs are `https://` and hold no key; a Secret is well formed; no URL is downloaded by two crawlers, except that a history crawler may download a file of one other crawler too (it cannot claim Fields of the main table, so `irs-soi` and `irs-soi-history` both read the latest IRS file) (C8); the year of an Edition is the one its crawler downloads (C9) |
 | K1-K5 | every claim names a Field of the catalog (with "did you mean"; history crawlers claim from `HISTORY_FIELDS`), no Field is claimed twice, **no Field is left unclaimed** unless it is derived; a derived Field is claimed by no crawler (K4) and derives only from Fields before it in `FIELDS` (K5) |
-| V1-V3 | (`check` and `verify` only) a Reference has values for Fields that a crawler fills (V1), downloads no file that this crawler reads (V2), and has a possible tolerance and agreement (V3); its downloads follow C5-C7 |
+| V1-V3 | (`check` and `verify` only) a Reference has values for Fields that a crawler fills (V1), downloads no file that this crawler reads (V2), and has a possible tolerance and agreement, and limits only for its own Fields (V3); its downloads follow C5-C7 |
 | M0-M2 | `mise.toml` is valid, every crawler has its `crawler-<name>` task (the check prints the block to add), no task points to a missing crawler |
 | N1-N4 | (`check` only) a note has the name of the module next to it and a SKILL that of its folder (N1), a note has its four sections and a SKILL a description (N2), every relative link leads to a file (N3) and every `mise run` names a task (N4), in the notes, the SKILLs and the READMEs |
 | L1 | (`check` only) every module of `fields/`, `crawlers/` and `references/` is listed in its package's `MODULES` |
@@ -532,17 +533,21 @@ mise run pipeline-verify
 compares the two ZIP by ZIP (`-- NAME` for one crawler or Field). It prints the share of ZIPs that agree and the largest
 differences, and for a crawler also the Fields that have no second source yet. It fails, with exit code 2, if fewer agree than
 the Reference asks for. Where there is no second source, it says that nothing was compared; that is no failure. The first run
-downloads the second source (18 MB and 7 MB, no key).
+downloads the second source (18 MB, 7 MB and 1 MB, no key).
 
 | Field | Its crawler reads | Compared with | Must agree |
 |---|---|---|---|
 | `median_household_income`, `median_household_income_moe` and the latest year of their history | the Census Data API | the ACS Summary File, one text file for the whole country | all, exactly |
 | `land_area_in_sqmi` | the Census Gazetteer, in square miles | the 2020 Census relationship file, in square meters | 98%, within 1%: the Census corrects water and land every year |
+| `bounds_west`, `bounds_east`, `bounds_north`, `bounds_south` | the box of each record of the TIGER/Line file | the Census Gazetteer of the same year: the internal point of each ZCTA | all: the point lies in the box |
+
+A second source need not have the value itself. The Gazetteer has no box, but a point that must lie in it. So the Reference of the
+`bounds_*` gives a limit: the west and the south edge are `at_most` the point, the east and the north edge `at_least`.
 
 How many agreed, edition by edition, is at the end of the note of each Field.
 
-To see what it finds, the real values (incomes of 2020-2024, areas of the 2025 Gazetteer) were broken on purpose. The
-validators of `crawl` stop some of these mistakes, `pipeline-verify` all of them:
+To see what it finds, the real values (incomes of 2020-2024, areas of the 2025 Gazetteer, boxes of TIGER/Line 2026) were broken on
+purpose. The validators of `crawl` stop some of these mistakes, `pipeline-verify` all but the last:
 
 | Mistake | `crawl` | `pipeline-verify` |
 |---|---|---|
@@ -554,6 +559,11 @@ validators of `crawl` stop some of these mistakes, `pipeline-verify` all of them
 | water area instead of land area | does not notice | 0.03% agree |
 | areas in km2 | stops (D8) | 0% agree |
 | 1,000 areas missing | stops (D9) | 96.5% agree, 98% needed |
+| boxes one row off | does not notice | 54% to 60% of the points on the right side of each edge, 100% needed |
+| west and east the wrong way round | does not notice | 0% on these two edges |
+| longitude and latitude the wrong way round | stops (D8) | 0.02% on two of the edges |
+| one box of 33,791 is that of its neighbor | does not notice | 33,790 of 33,791, all needed |
+| every box half a degree too large, or the boxes of the 2025 edition | does not notice | does not notice: every point lies in them too |
 
 Two sources of the same agency can share a mistake; this is a check of the pipeline, not of the Census.
 

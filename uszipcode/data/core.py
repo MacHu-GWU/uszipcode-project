@@ -183,6 +183,12 @@ class Reference:
     Two values agree if they differ by at most ``tolerance``, a share of the value of the Reference: 0 means
     equal, 0.01 within 1%. The Field passes if at least the share ``min_agreement`` agrees, of all ZIPs that
     have a value here or there.
+
+    Some sources cannot give the value of a Field, only a limit for it: a point that must lie inside a box.
+    The value of a Field named in ``at_most`` may not be above the value of the Reference, and that of a Field
+    named in ``at_least`` not below it. ``tolerance`` is not used for them.
+
+    ``module`` is the module of these Fields in ``fields/``, where it is not named after the first of them.
     """
 
     values: Mapping[str, Callable[[SourceRow], Any]]
@@ -191,11 +197,14 @@ class Reference:
     description: str
     tolerance: float = 0.0
     min_agreement: float = 1.0
+    at_most: tuple[str, ...] = ()
+    at_least: tuple[str, ...] = ()
+    module: str = ""
 
     @property
     def name(self) -> str:
-        """The Field it is for; also the name of its module in ``references/``."""
-        return next(iter(self.values), "")
+        """The module of its Fields in ``fields/``; also the name of its own module in ``references/``."""
+        return self.module or next(iter(self.values), "")
 
 
 @dataclasses.dataclass(frozen=True)

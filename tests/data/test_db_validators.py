@@ -155,3 +155,44 @@ def test_the_history_has_the_limits_of_the_field():
     row = {"B19013_001E": "300001"}
     small = dataclasses.replace(INCOME_BY_YEAR, validator=dataclasses.replace(INCOME_BY_YEAR.validator, min_values=1))
     assert "[D8]" in _error(small, [("10001", dict(row, year=2025))], history=True)
+
+
+# ------------------------------------------------------------------------------ the boxes, on broken sources
+BOUNDS = {f.name: f for f in FIELDS if f.name.startswith("bounds_")}
+EDGES = {"bounds_west": "Xmin", "bounds_east": "Xmax", "bounds_north": "Ymax", "bounds_south": "Ymin"}
+# real boxes (Xmin, Xmax, Ymax, Ymin) of the ZCTAs at the four ends of the country: 99546 on Adak, 96950 on Saipan,
+# 99723 in Utqiagvik and 96799 in American Samoa; and 20037 in Washington. The source has 33,791 rows
+BOXES = ((-176.696692, -176.545781, 51.959619, 51.810493), (145.689571, 145.830505, 15.290081, 15.091875),
+         (-156.924498, -156.595824, 71.341324, 71.230282), (-171.092834, -169.418925, -11.0451, -14.373776),
+         (-77.064696, -77.04624, 38.910414, 38.87131))
+
+
+def _box_rows(name, change=lambda box: box, n=33791):
+    """The source rows for one edge: the real boxes again and again, each one changed by ``change``."""
+    at = ("Xmin", "Xmax", "Ymax", "Ymin").index(EDGES[name])
+    return [(z, {EDGES[name]: change(BOXES[i % len(BOXES)])[at]}) for i, z in enumerate(_zips(n))]
+
+
+@pytest.mark.parametrize("name", sorted(BOUNDS))
+def test_the_boxes_at_the_ends_of_the_country_pass(name):
+    assert _check(BOUNDS[name], _box_rows(name))[1]["non_null"][name] == 33791
+
+
+@pytest.mark.parametrize("name", ["bounds_north", "bounds_south"])
+def test_a_longitude_as_a_latitude_is_stopped(name):
+    """No ZCTA lies between 64.5 degrees west and 144.6 east, so no longitude is a possible latitude. A latitude
+    passes as a longitude: that is for the second source to find."""
+    message = _error(BOUNDS[name], _box_rows(name, lambda box: (box[3], box[2], box[1], box[0])))
+    assert "33791 problem(s)" in message and "[D8]" in message  # every row: also those of Guam and Saipan, east of Greenwich
+    turned = [(z, {EDGES[other]: row[EDGES[name]]}) for other in ("bounds_west",) for z, row in _box_rows(name)]
+    assert len(_check(BOUNDS["bounds_west"], turned)[0]) == 33791
+
+
+@pytest.mark.parametrize("name", sorted(BOUNDS))
+def test_boxes_in_meters_are_stopped(name):
+    assert "[D8]" in _error(BOUNDS[name], _box_rows(name, lambda box: tuple(111319.49 * degrees for degrees in box)))
+
+
+def test_half_a_file_of_boxes_is_stopped():
+    assert "[D9] Field 'bounds_west' has 16,895 values, but its validator expects at least 33,000" \
+        in _error(BOUNDS["bounds_west"], _box_rows("bounds_west", n=16895))

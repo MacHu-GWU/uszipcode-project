@@ -2,12 +2,14 @@
 
 """
 verify.py and references/: the comparison with a second official source, what it notices that the
-validators cannot, and the two real references on real rows of their files.
+validators cannot, and the real references on real rows of their files.
 """
 
 import csv
 import dataclasses
+import io
 import os
+import zipfile
 
 import pytest
 
@@ -15,8 +17,8 @@ from uszipcode.data import fetch, verify
 from uszipcode.data.checks import task_command
 from uszipcode.data.cli import main
 from uszipcode.data.core import Crawler, Download, Field, Paths, Reference, column, parse_float, parse_int
-from uszipcode.data.crawlers import CRAWLERS, census_acs5
-from uszipcode.data.references import REFERENCES, land_area_in_sqmi, median_household_income
+from uszipcode.data.crawlers import CRAWLERS, census_acs5, zcta_geometry
+from uszipcode.data.references import REFERENCES, bounds, land_area_in_sqmi, median_household_income
 
 from fakes import FakeOpener
 
@@ -132,6 +134,45 @@ def test_names(run):
     assert code == 2 and "unknown crawler or Field 'incme' (did you mean 'income'?)" in err
 
 
+def test_a_second_source_can_give_a_limit_instead_of_the_value(run):
+    """A point for the edges of a box: an edge is not equal to it, but on one side of it."""
+    limits = dataclasses.replace(REFERENCE, values={"income": column("x", parse_int), "other": column("x", parse_int)},
+                                 at_most=("income",), at_least=("other",))
+    served = dict(GOOD, **{SECOND: b"zip,x\n00601,100\n10001,2500\n20037,1\n99557,\n"})
+    code, out, _ = run(served, limits)
+    assert code == 2
+    assert out.split("\n") == [
+        # 100 and 2,000 are at most 100 and 2,500; 30,000 is not at most 1
+        "FAILED income (src): 2 of 3 ZIPs are at most the value there, 66.66%; needed: 100.00%",
+        "       largest differences, here / there: 20037 30000 / 1",
+        # every ZIP has 1 here: at least 1, but not at least 100 or 2,500; 99557 has no limit there
+        "FAILED other (src): 1 of 4 ZIPs are at least the value there, 25.00%; needed: 100.00%",
+        "       largest differences, here / there: 99557 1 / no value; 10001 1 / 2500; 00601 1 / 100",
+        "FAILED income_by_year, 2024 (src-history): 2 of 3 ZIPs are at most the value there, 66.66%; needed: 100.00%",
+        "       largest differences, here / there: 20037 30000 / 1",
+        "       compared with: the second file", ""]
+
+
+def test_a_value_that_is_its_limit_passes(run):
+    code, out, _ = run(reference=dataclasses.replace(REFERENCE, at_most=("income",)))
+    assert code == 0 and out.startswith("OK     income (src): 3 of 3 ZIPs are at most the value there, 100.00%; needed: 100.00%\n")
+
+
+@pytest.mark.parametrize("here, there, limit, fits", [
+    (-77.06, -77.05, verify.AT_MOST, True), (-77.05, -77.05, verify.AT_MOST, True), (-77.04, -77.05, verify.AT_MOST, False),
+    (-77.04, -77.05, verify.AT_LEAST, True), (-77.05, -77.05, verify.AT_LEAST, True), (-77.06, -77.05, verify.AT_LEAST, False),
+    (None, 1, verify.AT_MOST, False), (1, None, verify.AT_LEAST, False),
+])
+def test_a_value_and_its_limit(here, there, limit, fits):
+    assert verify.agree(here, there, 0.5, limit) is fits  # the tolerance is for equal values only
+
+
+def test_which_fields_have_a_limit():
+    assert [verify.limit_of(bounds.REFERENCE, name) for name in ("bounds_west", "bounds_east", "bounds_north", "bounds_south")] \
+        == [verify.AT_MOST, verify.AT_LEAST, verify.AT_LEAST, verify.AT_MOST]
+    assert verify.limit_of(land_area_in_sqmi.REFERENCE, "land_area_in_sqmi") == ""
+
+
 @pytest.mark.parametrize("here, there, tolerance, same", [
     (100, 100, 0, True), (100, 101, 0, False), (0.561, 0.561, 0, True),
     (99, 100, 0.01, True), (98.9, 100, 0.01, False), (101, 100, 0.01, True),
@@ -159,6 +200,23 @@ def test_nothing_to_compare_does_not_pass():
 
 
 # ------------------------------------------------------------------------------- the real references
+def _zipped(name, text):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr(name, text)
+    return buffer.getvalue()
+
+
+#: real rows of the 2026 Gazetteer ZCTA file, and of that of 2023, which had tabs and a padded last cell in every line
+#: (the empty line is not real)
+GAZETTEER = ("GEOID|GEOIDFQ|ALAND|AWATER|ALAND_SQMI|AWATER_SQMI|INTPTLAT|INTPTLONG\n"
+             "00601|860Z200US00601|166744424|795116|64.38|0.307|18.180621|-66.749931\n"
+             "10001|860Z200US10001|1616221|0|0.624|0.|40.750649|-73.997298\n"
+             "20037|860Z200US20037|1896194|597668|0.732|0.231|38.892459|-77.053811\n")
+GAZETTEER_2023 = ("GEOID\tALAND\tAWATER\tALAND_SQMI\tAWATER_SQMI\tINTPTLAT\tINTPTLONG" + " " * 130 + "\n"
+                  "00601\t166848592\t798613\t64.421\t0.308\t18.180555\t-66.749961" + " " * 144 + "\n"
+                  "\n"
+                  "20037\t1896195\t597667\t0.732\t0.231\t38.892459\t-77.053811" + " " * 147 + "\n")
 #: real rows of the two files, including the country, a state and a part of a county without a ZCTA
 B19013 = ("GEO_ID|B19013_E001|B19013_M001\n0100000US|80734|166\n0400000US01|63999|399\n"
           "860Z200US00601|19454|1546\n860Z200US10001|129852|25244\n860Z200US20037|111153|17933\n"
@@ -170,13 +228,14 @@ RELATIONSHIP = (
     "221704258467553|00601|ZCTA5 00601|166847909|799292|72141\n"
     "221704257862338|10001|ZCTA5 10001|1615692|0|36061\n"
     "221704257714738|20037|ZCTA5 20037|1896195|597667|11001\n")
-SAMPLES = {"median_household_income": B19013, "land_area_in_sqmi": RELATIONSHIP}
+SAMPLES = {"median_household_income": B19013.encode("utf-8"), "land_area_in_sqmi": RELATIONSHIP.encode("utf-8"),
+           "bounds": _zipped("2026_Gaz_zcta_national.txt", GAZETTEER)}
 
 
-def _sample_values(reference, tmp_path):
+def _sample_values(reference, tmp_path, sample=None):
     download, = reference.downloads
     path = tmp_path / download.filename
-    path.write_bytes(SAMPLES[reference.name].encode("utf-8"))
+    path.write_bytes(sample or SAMPLES[reference.name])
     assert path.read_bytes().startswith(download.magic)
     rows = list(reference.parse({download.filename: str(path)}))
     assert len({z for z, _ in rows}) == len(rows)
@@ -190,6 +249,16 @@ def test_the_values_of_the_real_references(tmp_path):
         "median_household_income_moe": {"00601": 1546, "10001": 25244, "20037": 17933, "00501": None}}
     assert _sample_values(land_area_in_sqmi.REFERENCE, tmp_path) == {
         "land_area_in_sqmi": {"00601": 64.42, "10001": 0.624, "20037": 0.732}}
+    # the point of a ZCTA is the limit for all four edges of its box
+    lng, lat = {"00601": -66.749931, "10001": -73.997298, "20037": -77.053811}, {"00601": 18.180621, "10001": 40.750649, "20037": 38.892459}
+    assert _sample_values(bounds.REFERENCE, tmp_path) \
+        == {"bounds_west": lng, "bounds_east": lng, "bounds_north": lat, "bounds_south": lat}
+    older = _sample_values(bounds.REFERENCE, tmp_path, _zipped("2023_Gaz_zcta_national.txt", GAZETTEER_2023))
+    assert (older["bounds_west"], older["bounds_south"]) \
+        == ({"00601": -66.749961, "20037": -77.053811}, {"00601": 18.180555, "20037": 38.892459})
+    rows = dict(bounds.parse({bounds.FILENAME: str(tmp_path / bounds.FILENAME)}))
+    assert rows["20037"] == {"GEOID": "20037", "ALAND": "1896195", "AWATER": "597667", "ALAND_SQMI": "0.732",
+                             "AWATER_SQMI": "0.231", "INTPTLAT": "38.892459", "INTPTLONG": "-77.053811"}
 
 
 @pytest.mark.parametrize("reference", REFERENCES, ids=lambda r: r.name)
@@ -201,7 +270,7 @@ def test_the_committed_demo_database_agrees(reference, tmp_path):
         compared = [z for z in rows if values.get(z) is not None]
         assert len(compared) >= 2, name
         for z in compared:
-            assert verify.agree(parse_float(rows[z][name]), values[z], reference.tolerance), (name, z)
+            assert verify.agree(parse_float(rows[z][name]), values[z], reference.tolerance, verify.limit_of(reference, name)), (name, z)
 
 
 def test_the_income_reference_follows_the_vintage_of_the_crawler():
@@ -209,6 +278,14 @@ def test_the_income_reference_follows_the_vintage_of_the_crawler():
     assert url.endswith("/summary_file/%d/table-based-SF/data/5YRData/acsdt5y%d-b19013.dat" % (census_acs5.YEAR, census_acs5.YEAR))
 
 
-def test_a_reference_is_never_a_file_of_a_crawler():
-    used = {d.url for c in CRAWLERS for d in c.downloads}
-    assert not used & {d.url for r in REFERENCES for d in r.downloads}
+def test_the_bounds_reference_follows_the_edition_of_the_crawler():
+    """The point of a ZCTA is the internal point of TIGER/Line of that year, so it lies in the box of that year."""
+    year = zcta_geometry.TIGER_YEAR
+    assert bounds.REFERENCE.downloads[0].url.endswith("/%d_Gazetteer/%d_Gaz_zcta_national.zip" % (year, year))
+
+
+@pytest.mark.parametrize("reference", REFERENCES, ids=lambda r: r.name)
+def test_a_reference_is_never_a_file_of_the_crawler_of_its_fields(reference):
+    """Rule V2, on the real references. The file of another crawler is another source: the points for the boxes."""
+    own = {d.url for c in CRAWLERS if set(c.fields) & set(reference.values) for d in c.downloads}
+    assert own and not own & {d.url for d in reference.downloads}

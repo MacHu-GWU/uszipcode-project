@@ -229,12 +229,20 @@ def _reference(name="a", url="https://other.test/b.csv", **kw):
     (_reference(min_agreement=0), "V3", "and a min_agreement above 0 up to 1."),
     (Reference({"a": column("x")}, (), _parse, "a second source"), "V3", "Reference 'a' needs values, downloads"),
     (Reference({}, (_download("b.csv"),), _parse, "a second source"), "V3", "Reference '' needs values, downloads"),
+    (_reference(at_least=("b",)), "V3",
+     "Reference 'a' names a limit (at_most, at_least) for 'b': a limit is for a Field of its values, and a Field has one."),
+    (_reference(at_most=("a",), at_least=("a",)), "V3", "Reference 'a' names a limit (at_most, at_least) for 'a': "),
     (_reference(url="http://other.test/b.csv"), "C6", "Reference 'a': URL http://other.test/b.csv must start with https://."),
 ])
 def test_reference_rules(reference, rule, text):
     assert validate(BASE_FIELDS, [_crawler()], None, references=[_reference()]) == []
     problems = validate(BASE_FIELDS, [_crawler()], None, references=[reference])
     assert any(p.startswith("[%s] " % rule) and text in p for p in problems), problems
+
+
+def test_a_reference_can_give_a_limit_and_have_the_name_of_a_group():
+    assert validate(BASE_FIELDS, [_crawler()], None, references=[_reference(at_most=("a",), module="group")]) == []
+    assert _reference().name == "a" and _reference(module="group").name == "group"
 
 
 # --------------------------------------------------------------------------------------- history table

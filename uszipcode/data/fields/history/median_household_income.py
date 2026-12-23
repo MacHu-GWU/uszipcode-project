@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 
-"""``median_household_income`` and its margin of error, history. Claimed by ``census-acs5-history``."""
+"""
+``median_household_income`` and its margin of error, history. Claimed by ``census-acs5-history``.
+The validators are those of ``fields/median_household_income.py``; here ``min_values`` holds for every year.
+"""
 
-from ...core import Field, census_int, column
+from ...core import Field, Validator, census_int, column
 
 FIELDS = (
     Field(
@@ -13,6 +16,7 @@ FIELDS = (
                     "ZCTAs",
         unit="dollars",
         extract=column("B19013_001E", census_int),
+        validator=Validator(low=2499, high=250001, min_values=29000),
         examples=(({"year": 2011, "B19013_001E": "78081"}, 78081), ({"year": 2011, "B19013_001E": "-666666666"}, None)),
     ),
     Field(
@@ -22,6 +26,7 @@ FIELDS = (
                     "ZCTAs, years from 2021 the 2020 ZCTAs",
         unit="dollars",
         extract=column("B19013_001M", census_int),
+        validator=Validator(low=0, high=1000000, min_values=29000),
         examples=(({"year": 2011, "B19013_001M": "9699"}, 9699), ({"year": 2011, "B19013_001M": "-222222222"}, None)),
     ),
 )

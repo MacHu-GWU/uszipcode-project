@@ -1,0 +1,157 @@
+# -*- coding: utf-8 -*-
+
+"""
+Validators: the limits of a value (D8) and the number of values (D9), and what the validators of the real
+Fields catch when a source changes. The last part breaks a source on purpose, one way at a time.
+"""
+
+import dataclasses
+
+import pytest
+
+from uszipcode.data import build as build_mod
+from uszipcode.data.core import ContractError, Crawler, Download, Field, Validator, column, parse_float, parse_int
+from uszipcode.data.crawl import check_rows, coerce
+from uszipcode.data.fields import FIELDS
+from uszipcode.data.fields.history import HISTORY_FIELDS
+
+DOWNLOADS = (Download("a.csv", "https://data.test/a.csv"),)
+
+
+def _check(field, rows, history=False):
+    crawler = Crawler("src", (field.name,), DOWNLOADS, lambda files: [], history=history)
+    return check_rows(crawler, {field.name: field}, rows)
+
+
+def _error(field, rows, history=False) -> str:
+    with pytest.raises(ContractError) as e:
+        _check(field, rows, history)
+    return str(e.value)
+
+
+def _zips(n):
+    return ["%05d" % (10001 + i) for i in range(n)]
+
+
+@pytest.mark.parametrize("validator, inside, outside", [
+    (Validator(low=1), (1, 10 ** 9), (0, -1)),
+    (Validator(high=5), (5, -3), (6,)),
+    (Validator(low=1, high=5), (1, 3, 5), (0, 6)),
+    (Validator(min_values=5), (-1, 0, 10 ** 9), ()),  # no limits
+])
+def test_limits_are_inclusive(validator, inside, outside):
+    field = Field("n", int, "a count", extract=column("n"), validator=validator)
+    for value in inside:
+        assert coerce(field, value) == (value, None)
+    for value in outside:
+        assert coerce(field, value)[1][0] == "D8"
+    assert coerce(field, None) == (None, None)  # NULL is never outside
+
+
+def test_the_text_of_a_validator():
+    assert str(Validator(low=2499, high=250001, min_values=29000)) == "2,499 to 250,001, at least 29,000 values"
+    assert str(Validator(low=0)) == "0 to any" and str(Validator(min_values=3)) == "at least 3 values"
+
+
+def test_rule_d8_names_the_row_and_the_limit():
+    field = Field("x", float, "a share", extract=column("x", parse_float), validator=Validator(low=0, high=1))
+    message = _error(field, [("10001", {"x": "0.5"}), ("20037", {"x": "50"}), ("20013", {"x": "-0.1"})])
+    assert "[D8] row 2, zipcode 20037, field x: 50.0 is above 1, the highest value its validator allows" in message
+    assert "[D8] row 3, zipcode 20013, field x: -0.1 is below 0, the lowest value its validator allows" in message
+
+
+def test_a_column_that_is_outside_everywhere_is_not_called_null():
+    field = Field("n", int, "a count", extract=column("n", parse_int), validator=Validator(high=5))
+    message = _error(field, [("10001", {"n": "6"}), ("20037", {"n": "7"})])
+    assert "2 problem(s)" in message and "[D8]" in message and "[D4]" not in message
+
+
+def test_rule_d9():
+    field = Field("n", int, "a count", extract=column("n", parse_int), validator=Validator(min_values=3))
+    rows = [(z, {"n": "1"}) for z in _zips(3)] + [("20037", {"n": ""})]
+    assert _check(field, rows)[1]["non_null"] == {"n": 3}
+    assert ("[D9] Field 'n' has 2 values, but its validator expects at least 3: the source may be incomplete"
+            in _error(field, rows[1:]))
+    # NULL in every row is rule D4 alone
+    message = _error(field, [(z, {"n": ""}) for z in _zips(4)])
+    assert "[D4]" in message and "[D9]" not in message
+
+
+def test_rule_d9_holds_for_every_year_of_a_history_field():
+    field = Field("n", int, "a count", extract=column("n", parse_int), validator=Validator(min_values=3))
+    rows = [(z, {"year": y, "n": "1"}) for y in (2011, 2012) for z in _zips(3)]
+    assert len(_check(field, rows, history=True)[0]) == 6
+    empty_year = rows + [(z, {"year": 2013, "n": ""}) for z in _zips(3)]  # 6 values in all, none of 2013
+    message = _error(field, empty_year[1:], history=True)
+    assert "[D9] Field 'n' has 2 values of 2011, but its validator expects at least 3" in message
+    assert "[D9] Field 'n' has 0 values of 2013, but its validator expects at least 3" in message
+    assert "2012" not in message
+
+
+def test_a_derived_field_keeps_its_limits():
+    """``build`` computes derived Fields with the same check; its rule is B4."""
+    fields = [Field("a", int, "A", extract=column("a")),
+              Field("twice", int, "2 x a", inputs=("a",), extract=lambda row: 2 * row["a"], validator=Validator(high=10))]
+    rows = [["10001", 5, None]]
+    build_mod.derive(rows, fields)
+    assert rows == [["10001", 5, 10]]
+    with pytest.raises(ContractError) as e:
+        build_mod.derive([["10001", 6, None]], fields)
+    assert "[B4] derived Field twice, zipcode 10001: 12 is above 10, the highest value its validator allows" in str(e.value)
+
+
+# ------------------------------------------------------------------ the two demo Fields, on broken sources
+LAND = next(f for f in FIELDS if f.name == "land_area_in_sqmi")
+INCOME = next(f for f in FIELDS if f.name == "median_household_income")
+INCOME_BY_YEAR = next(f for f in HISTORY_FIELDS if f.name == "median_household_income")
+
+# the largest ZCTA (99557), a big one and a small one, in square miles; the source has 33,791 rows
+LARGEST_SQMI = (13680.095, 8050.538, 0.624)
+
+
+def _land_rows(factor=1.0, n=33791):
+    return [(z, {"ALAND_SQMI": repr(LARGEST_SQMI[i % 3] * factor)}) for i, z in enumerate(_zips(n))]
+
+
+def test_land_area_passes_as_the_source_is_today():
+    records, stats = _check(LAND, _land_rows())
+    assert len(records) == stats["non_null"]["land_area_in_sqmi"] == 33791
+
+
+@pytest.mark.parametrize("unit, factor", [("km2", 2.589988), ("acres", 640), ("m2", 2589988.11)])
+def test_land_area_in_another_unit_is_stopped(unit, factor):
+    assert "[D8]" in _error(LAND, _land_rows(factor))
+
+
+def test_half_a_land_area_file_is_stopped():
+    assert "[D9] Field 'land_area_in_sqmi' has 16,895 values, but its validator expects at least 33,000" \
+        in _error(LAND, _land_rows(n=16895))
+
+
+def _income_rows(*values, n=30547, **extra):
+    """``n`` ordinary values, plus these."""
+    cells = list(values) + ["72067"] * (n - len(values))
+    return [(z, dict(extra, B19013_001E=cell)) for z, cell in zip(_zips(n), cells)]
+
+
+def test_median_income_passes_with_its_lowest_and_highest_code():
+    records, _ = _check(INCOME, _income_rows("2499", "250001", "-666666666"))
+    assert [v[0] for _, v in records[:4]] == [2499, 250001, None, 72067]
+
+
+@pytest.mark.parametrize("change, value", [
+    ("thousands of dollars", "72"), ("a new code for no value", "0"), ("a new top code", "300001"),
+])
+def test_median_income_with_another_meaning_is_stopped(change, value):
+    assert "[D8]" in _error(INCOME, _income_rows(value))
+
+
+def test_median_income_of_only_a_part_of_the_country_is_stopped():
+    assert "[D9]" in _error(INCOME, _income_rows(n=5000))
+
+
+def test_the_history_has_the_limits_of_the_field():
+    assert INCOME_BY_YEAR.validator == INCOME.validator
+    row = {"B19013_001E": "300001"}
+    small = dataclasses.replace(INCOME_BY_YEAR, validator=dataclasses.replace(INCOME_BY_YEAR.validator, min_values=1))
+    assert "[D8]" in _error(small, [("10001", dict(row, year=2025))], history=True)

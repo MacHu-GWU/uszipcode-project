@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 
 """
-The checks: every rule F1-F10, C1-C8, K1-K3 and M0-M2 fails on its own example,
+The checks: every rule F1-F11, C1-C8, K1-K5 and M0-M2 fails on its own example,
 and the real registry passes.
 """
 
@@ -12,7 +12,7 @@ import pytest
 from uszipcode.data import crawlers, fields
 from uszipcode.data.checks import require_valid, task_command, validate
 from uszipcode.data.cli import main
-from uszipcode.data.core import Crawler, Download, Field, Paths, RegistryError, Secret, column
+from uszipcode.data.core import Crawler, Download, Field, Paths, RegistryError, Secret, Validator, column
 from uszipcode.data.crawlers import CRAWLERS
 from uszipcode.data.fields import FIELDS, history
 from uszipcode.data.fields.history import HISTORY_FIELDS
@@ -34,6 +34,8 @@ def test_check_prints_the_catalog(capsys):
     assert ("History: %d Fields from 3 history crawlers; each is a JSON column <field>_by_year of the database."
             % len(HISTORY_FIELDS)) in out
     assert any(line.split()[:3] == ["polygon", "str", "(zlib)"] for line in out.splitlines())
+    assert any(line.split()[0] == "land_area_in_sqmi" and line.endswith("  0 to 20,000, at least 33,000 values")
+               for line in out.splitlines() if line.strip())
     assert "Simple release: zipcode and 20 of the %d Fields: zipcode_type, major_city, state, county, lat, " % len(FIELDS) in out
     assert any(line.split()[:2] == ["census_population", "int"] and line.split()[-1] == "census-decennial"
                for line in out.splitlines())
@@ -100,6 +102,15 @@ CASES = [
      tuple(_field("f%d" % i) for i in range(2000)), [_crawler(fields=tuple("f%d" % i for i in range(2000)))], None),
     ("F8", "Field 'c' is compressed: only a str Field of FIELDS can be compressed.",
      BASE_FIELDS + (dataclasses.replace(_field("c"), compressed=True),), [_crawler(fields=("a", "b", "c"))], None),
+    ("F11", "The validator of Field 'c' has limits: only an int or float Field can have them.",
+     BASE_FIELDS + (dataclasses.replace(_field("c", str), validator=Validator(low=1)),),
+     [_crawler(fields=("a", "b", "c"))], None),
+    ("F11", "The validator of Field 'c' allows no value: low 9 is above high 1.",
+     BASE_FIELDS + (dataclasses.replace(_field("c"), validator=Validator(low=9, high=1)),),
+     [_crawler(fields=("a", "b", "c"))], None),
+    ("F11", "The validator of Field 'c' has min_values: a derived Field has as many values as the PK set of a build allows.",
+     BASE_FIELDS + (Field("c", float, "a per b", extract=column("a"), inputs=("a", "b"), validator=Validator(min_values=5)),),
+     [_crawler()], None),
     ("C1", "Crawler name 'Src_A' is not kebab-case", BASE_FIELDS, [_crawler("Src_A")], None),
     ("C1", "Crawler name '%s' is not kebab-case" % ("a" * 31), BASE_FIELDS, [_crawler("a" * 31)], None),
     ("C2", "Crawler name 'src-a' is used 2 times: names must be unique.", BASE_FIELDS,

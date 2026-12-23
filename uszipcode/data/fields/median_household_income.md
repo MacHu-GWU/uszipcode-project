@@ -19,8 +19,8 @@ error: the true value lies within plus or minus this amount with a probability o
 The values are whole dollars. By year they are JSON text, for example `{"2011":67795,"2012":76138, ...}`.
 
 - **NULL** has two reasons: the ZIP has no ZCTA (58% of the PO box ZIPs have none), or the Census gives no estimate, because too few
-  households answered or the margin of error is larger than the median. 30,547 of the 33,772 ZCTAs of the ACS have a value.
-- **2499 and 250001 are codes, not amounts**: "below $2,500" (15 ZCTAs) and "above $250,000" (118 ZCTAs). These 133, and only
+  households answered or the margin of error is larger than the median. In 2024, 30,547 of the 33,772 ZCTAs of the ACS have a value.
+- **2499 and 250001 are codes, not amounts**: "below $2,500" (15 ZCTAs in 2024) and "above $250,000" (118). These ZCTAs, and only
   they, have an income without a margin of error.
 - **Do not compare years without care**: the dollars are not adjusted for inflation, two neighbouring years share four of their
   five years, and the ZCTAs changed between 2020 and 2021.
@@ -60,9 +60,13 @@ changes one, the crawler stops with D8: look the new code up before changing the
 ## 4. Verification
 
 The second source is the ACS Summary File: one text file per table for the whole country, with the same estimates under other
-column names. Every value must be equal. On 2026-12-22 this held for 30,547 of 30,547 incomes and 30,414 of 30,414 margins of
-error, in the main columns and in the last year of the history. The earlier years are not compared with it.
+column names. Every value must be equal, in the main columns and in the last year of the history. The earlier years are not
+compared with it.
 
 - **Nearly all values differ**: the two files are of different vintages, or a column was mixed up.
 - **A few differ**: the Census corrected one of the two files. Run the crawlers with `-- --refresh`, delete the folder
   `data_pipeline/.cache/crawlers/verify-median_household_income`, and compare again.
+
+| Vintage | Equal to the second source |
+|---|---|
+| 2024 | 30,547 of 30,547 incomes, 30,414 of 30,414 margins of error |

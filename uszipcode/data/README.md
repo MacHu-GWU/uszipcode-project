@@ -131,8 +131,9 @@ mise run pipeline-setup
 
 Without mise, `pip install -e ".[data]"` installs pytest (with the library and its requirements), and the
 same commands are `python -m uszipcode.data check | crawl NAME | crawl --all | updates [NAME] | verify [NAME] | build`,
-run from the repository root. Exit codes: 0 success, 2 registry / contract / PK-set / verification problems, 1 download
-and file problems. Expected errors print one message without a traceback.
+run from the repository root; `python -m pytest tests/data` runs the tests. Exit codes: 0 success, 2 registry /
+contract / PK-set / verification problems, 1 download and file problems. Expected errors print one message without a
+traceback.
 
 Five crawlers need a free key, so `crawl-all` needs both keys:
 
@@ -389,7 +390,7 @@ columns, each identical to the same column of `db_full.sqlite`):
 | `zipcode_type` | 42,724 (the 6 ZIPs newer than 2.x have none) |
 | `county` | 41,866 |
 | `county_fips`, `county_list` | 39,475 (HUD only); the lists hold 54,561 counties: 28,096 ZIPs have one, 8,298 two, 2,520 three, 561 four to seven |
-| `timezone` | 41,905: 33,791 from the ZCTA point, 5,752 from the HUD county, 592 from the county 2.x names, 1,770 from the state |
+| `timezone` | 41,905: 33,791 from the ZCTA point, 5,752 from the HUD county, 2,291 from the county 2.x names, 71 from the state |
 | `lat`, `lng`, `land_area_in_sqmi`, `water_area_in_sqmi`, the 4 `bounds_*`, `radius_in_miles`, `polygon` | 33,791 |
 | `population`, `population_density`, the housing counts and the 128 DHC distribution columns | 33,774 |
 | the 128 ACS distribution columns | 33,772 |
@@ -407,8 +408,8 @@ with the one before (tables `zipcode_data` and `zipcode_history`, `polygon` as t
 of all 42,730 rows are identical, every boundary decompresses to the same text, and the JSON columns hold
 exactly the 3,522,533 values of the 532,117 rows of the old history table.
 
-Checked against earlier work (done with the 2025 Gazetteer; since 2026-12-22 the 2026 edition is in use, in which some
-points and areas, and so `population_density`, are different):
+Checked against earlier work in November 2026, with the 2025 Gazetteer. In the 2026 edition, in use since 2026-12-22, some
+points and areas are different, and so is `population_density`:
 
 - `major_city`, `state` and `zipcode_type` match `zipcode_universe.csv` row by row.
 - The 4,323,072 DHC distribution values (33,774 ZCTAs x 128 columns), `water_area_in_sqmi` and
@@ -482,7 +483,7 @@ name: `mise run pipeline-updates -- median_household_income`.
 | `unknown` | the server gives no date (Census API, HUD), so a replaced file cannot be seen | Census API: nothing, unless the Census Bureau announces a correction of that year. HUD publishes every quarter at the same URL: `mise run crawler-zip-basics -- --refresh` |
 | `not here` | not downloaded on this computer yet | nothing: the first run of the crawler gets it |
 
-The year of a source is one constant at the top of its crawler; the URLs and the file names follow from it:
+The year in use is one constant at the top of the crawler; the URLs and the file names follow from it:
 
 | Source | Constant | The last editions and the dates of their files |
 |---|---|---|
@@ -492,7 +493,7 @@ The year of a source is one constant at the top of its crawler; the URLs and the
 | IRS SOI | `YEAR` in [`irs_soi.py`](crawlers/irs_soi.py) **and** `LAST_YEAR` in [`irs_soi_history.py`](crawlers/irs_soi_history.py) | 2021: 2024-02-27, 2022: 2025-02-14, 2023: 2026-10-28 |
 | Census TIGER/Line (529 MB) | `TIGER_YEAR` in [`zcta_geometry.py`](crawlers/zcta_geometry.py) | 2025: 2025-09-23, 2026: 2026-10-07 |
 
-The editions of two sources may differ. Since 2026-12-22 the Gazetteer (2026) is one year ahead of TIGER/Line (2025): 7,692 of
+Each source can move on its own. Since 2026-12-22 the Gazetteer (2026) is one year ahead of TIGER/Line (2025): 7,692 of
 the ZCTA points (`lat`, `lng`) are no longer those of TIGER/Line, but each still lies inside its box (`bounds_*`).
 
 A test fails if only one of two paired constants is changed. The crawler checks the new file before it replaces the
@@ -512,15 +513,15 @@ mise run pipeline-verify
 ```
 
 compares the two ZIP by ZIP (`-- NAME` for one crawler or Field). It prints the share of ZIPs that agree and the largest
-differences. It fails, with exit code 2, if fewer agree than the Reference asks for. The first run downloads the second
-source (18 MB and 7 MB, no key).
+differences, and for a crawler also the Fields that have no second source yet. It fails, with exit code 2, if fewer agree than
+the Reference asks for. The first run downloads the second source (18 MB and 7 MB, no key).
 
 | Field | Its crawler reads | Compared with | Must agree |
 |---|---|---|---|
 | `median_household_income`, `median_household_income_moe` and the latest year of their history | the Census Data API | the ACS Summary File, one text file for the whole country | all, exactly |
 | `land_area_in_sqmi` | the Census Gazetteer, in square miles | the 2020 Census relationship file, in square meters | 98%, within 1%: the Census corrects water and land every year |
 
-How many agreed the last time is in section 4 of the note of each Field.
+How many agreed, edition by edition, is at the end of the note of each Field.
 
 To see what it finds, the real values (incomes of 2020-2024, areas of the 2025 Gazetteer) were broken on purpose. The
 validators of `crawl` stop some of these mistakes, `pipeline-verify` all of them:

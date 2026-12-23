@@ -22,9 +22,9 @@ it. `land_area_in_sqmi` and `median_household_income` are complete: copy from th
    Run `mise run pipeline-verify -- <field>`. Choose `tolerance` and `min_agreement` from what you see, and explain the rest: why do the
    others differ? Then let the module read a wrong column of its file for a moment and see that the task fails.
    If there is no second source, say so in the note.
-6. **Note**: `uszipcode/data/fields/<field>.md`, with the same four sections as `land_area_in_sqmi.md`. Write what the code does not
-   say: what a value means, why it can be missing, what went wrong once, what to expect from the next edition.
-   Keep it to one page.
+6. **Note**: `uszipcode/data/fields/<field>.md`, with the same four sections as `land_area_in_sqmi.md` and the table of results at the
+   end. Write what the code does not say: what a value means, why it can be missing, what went wrong once, what to expect from
+   the next edition. Keep it to one page, and give every number the edition it is about.
 7. **Tests**: `mise run pipeline-test`. A new `parse()` needs a test with a few real rows, also with a row that must be skipped.
 8. **Build**: `mise run pipeline-build` and `mise run pipeline-build -- --pk-set full`. Check that the other columns did not change, and add
    the new one to the tables of the README.

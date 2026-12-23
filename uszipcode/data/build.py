@@ -37,7 +37,7 @@ from .zipcodes import normalize_zip
 from .checks import owners, require_valid
 from .core import (ContractError, Crawler, Field, Paths, PkSetError, SIMPLE_SUFFIX, SQL_TYPES, format_problems,
                    history_column)
-from .crawl import check_downloads, coerce, read_meta, read_output, write_csv, write_json
+from .crawl import changes_between, check_downloads, coerce, read_meta, read_output, write_csv, write_json
 from .files import replace
 
 #: the minimal example: two standard ZIPs and a PO box ZIP without a ZCTA (so no Census values)
@@ -197,6 +197,48 @@ def _write_sqlite(path: str, fields: Sequence[Field], history_fields: Sequence[F
     replace(part, path)
 
 
+def _old_rows(cursor, unzip: Sequence[int], keep: Sequence[int] | None):
+    """(zipcode, values) for every row of the old table, the compressed columns as text again."""
+    for row in cursor:
+        row = list(row)
+        for i in unzip:
+            if row[i] is not None:
+                row[i] = zlib.decompress(row[i]).decode("utf-8")
+        yield row[0], row if keep is None else [row[i] for i in keep]
+
+
+def _changes(path: str, compressed: set[str], names: Sequence[str], table: list[list]) -> dict | None:
+    """
+    How ``table`` (``[zipcode] + [value per name]``) differs from the main table of the database at ``path``,
+    before it is replaced: see ``changes_between``. ``columns`` names the columns that only one of the two has;
+    they are not compared. None if there is no database of this pipeline at ``path``.
+    """
+    if not os.path.isfile(path):
+        return None
+    con = sqlite3.connect(path)
+    try:
+        cursor = con.execute('SELECT * FROM "%s"' % TABLE)
+        old_names = [d[0] for d in cursor.description]
+        new_names = ["zipcode"] + list(names)
+        if old_names[:1] != new_names[:1]:
+            return None
+        unzip = [i for i, name in enumerate(old_names) if name in compressed]
+        if old_names == new_names:  # as nearly always: no row is copied
+            common, new = new_names, {row[0]: row for row in table}
+            changes = changes_between(_old_rows(cursor, unzip, None), new, common)
+        else:
+            common = [name for name in new_names if name in old_names]
+            at = [new_names.index(name) for name in common]
+            new = {row[0]: [row[i] for i in at] for row in table}
+            changes = changes_between(_old_rows(cursor, unzip, [old_names.index(name) for name in common]), new, common)
+        return dict(changes, columns={"new": [name for name in new_names if name not in old_names],
+                                      "gone": [name for name in old_names if name not in new_names]})
+    except (sqlite3.Error, zlib.error, UnicodeDecodeError):  # not a database of this pipeline: nothing to compare with
+        return None
+    finally:
+        con.close()
+
+
 def _downloads(meta: dict) -> dict:
     return {fn: {k: e.get(k) for k in ("url", "bytes", "sha256", "fetched_at_utc")}
             for fn, e in sorted(meta.get("downloads", {}).items())}
@@ -248,6 +290,8 @@ def build(fields: Sequence[Field], crawlers: Sequence[Crawler], paths: Paths,
 
     stem = os.path.join(paths.db_out_dir, "db_%s" % name)
     files = {"sqlite": stem + ".sqlite"}
+    names = [f.name for f in fields] + [history_column(f) for f in history_fields]
+    changes = _changes(files["sqlite"], {f.name for f in fields if f.compressed}, names, table)
     _write_sqlite(files["sqlite"], fields, history_fields, table)
     simple_fields, simple_rows = simple_table(fields, rows)
     simple_path = stem + SIMPLE_SUFFIX + ".sqlite"
@@ -258,7 +302,7 @@ def build(fields: Sequence[Field], crawlers: Sequence[Crawler], paths: Paths,
         os.remove(simple_path)
     if len(pks) <= CSV_MAX_ROWS:
         files["csv"] = stem + ".csv"
-        write_csv(files["csv"], ["zipcode"] + [f.name for f in fields] + [history_column(f) for f in history_fields], table)
+        write_csv(files["csv"], ["zipcode"] + names, table)
     elif os.path.exists(stem + ".csv"):  # of an earlier, smaller set with this name: it would be stale
         os.remove(stem + ".csv")
 
@@ -300,6 +344,7 @@ def build(fields: Sequence[Field], crawlers: Sequence[Crawler], paths: Paths,
     # keys in build order (Fields in catalog order, crawlers in registry order); still deterministic
     write_json(stem + "_coverage.json", dict(coverage, files={k: os.path.basename(v) for k, v in coverage["files"].items()}),
                sort_keys=False)
+    coverage["changes"] = changes  # of this run, so not in the file
     return coverage
 
 

@@ -259,23 +259,51 @@ def _claims(crawler: Crawler, catalog: dict[str, Field]) -> list[dict]:
     return [{"name": n, "dtype": catalog[n].dtype.__name__} for n in crawler.fields]
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def changes_between(old: Iterable[tuple[Any, Sequence]], new: dict[Any, Sequence], names: Sequence[str]) -> dict:
+    """
+    How the rows ``new`` differ from the rows ``old``, both as key and values in the order of ``names`` (the
+    values of both as tuples, or of both as lists):
+
+    - ``new``, ``gone``: the number of rows only in ``new``, and only in ``old``;
+    - ``values``: for every name with changes, how many values of the other rows changed, the most first;
+    - ``examples``: one change per such name, ``(key, before, after)``: the largest change of a number, or else
+      (text, or from or to NULL) the change with the smallest key.
+
+    ``old`` is read once, so it can be a generator over a large table.
+    """
+    changed, best, both, gone = collections.Counter(), {}, 0, 0
+    for key, before in old:
+        if key not in new:
+            gone += 1
+            continue
+        both += 1
+        after = new[key]
+        if before == after:
+            continue
+        for name, x, y in zip(names, before, after):
+            if x != y:
+                changed[name] += 1
+                size = abs(y - x) if _is_number(x) and _is_number(y) else -1
+                if name not in best or size > best[name][0] or (size == best[name][0] and key < best[name][1]):
+                    best[name] = (size, key, x, y)
+    order = sorted((name for name in names if changed[name]), key=lambda name: -changed[name])
+    return {"new": len(new) - both, "gone": gone, "values": {name: changed[name] for name in order},
+            "examples": {name: best[name][1:] for name in order}}
+
+
 def _changes(crawler: Crawler, catalog: dict[str, Field], records: Sequence[tuple], out_dir: str) -> dict | None:
-    """
-    How ``records`` differ from the output on disk: the number of new and gone rows, and for every Field with
-    changes how many values of the other rows changed, the most first. None if there is no output of these
-    Fields yet.
-    """
+    """How ``records`` differ from the output on disk (see ``changes_between``). None if there is no output of
+    these Fields yet."""
     try:
         old = read_output(crawler, catalog, out_dir)
     except PipelineError:
         return None
-    new = dict(records)
-    both = [(old[key].values(), new[key]) for key in old.keys() & new.keys()]
-    changed = collections.Counter()
-    for before, after in both:
-        changed.update(name for name, x, y in zip(crawler.fields, before, after) if x != y)
-    names = sorted((name for name in crawler.fields if changed[name]), key=lambda name: -changed[name])
-    return {"new": len(new) - len(both), "gone": len(old) - len(both), "values": {name: changed[name] for name in names}}
+    return changes_between(((key, tuple(row.values())) for key, row in old.items()),
+                           {key: tuple(values) for key, values in records}, crawler.fields)
 
 
 def _is_current(crawler: Crawler, catalog: dict[str, Field], downloads: dict, out_dir: str) -> bool:
@@ -293,9 +321,11 @@ def run_crawler(crawler: Crawler, fields: Sequence[Field], paths: Paths,
     whose files did not change at the source is not run again: its output stays.
     """
     catalog = {f.name: f for f in fields}
+    cached = fetch.manifest_entries(crawler, paths.cache_dir)
     files, requests = fetch.fetch_all(crawler, paths.cache_dir, refresh=refresh, force=force)
     downloads = fetch.manifest_entries(crawler, paths.cache_dir)
     summary = {"crawler": crawler.name, "requests": requests, "files": len(files), "ran": True,
+               "downloaded": sum(1 for filename, entry in downloads.items() if cached.get(filename) != entry),
                "fetched": sorted({e.get("fetched_at_utc", "")[:10] for e in downloads.values()})}
     if refresh and not force and _is_current(crawler, catalog, downloads, paths.crawler_out_dir):
         meta = read_meta(crawler, paths.crawler_out_dir)

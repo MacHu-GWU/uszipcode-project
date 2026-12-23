@@ -123,8 +123,11 @@ def test_names(run):
     # a crawler has Fields without a second source too: say so, or they seem to be verified
     assert run(names=["src"], crawl=False)[1].endswith("src: no second source yet for other\n")
     assert "no second source" not in run(names=["income", "src-history"], crawl=False)[1]
-    code, out, err = run(names=["other"], crawl=False)
-    assert (code, out) == (2, "") and err == 'no reference for other yet: see "Verify the data" in uszipcode/data/README.md\n'
+    # nothing to compare with is said, and it is not a failed comparison
+    assert run(names=["other"], crawl=False) == (0, "other: no second source yet; nothing was compared\n", "")
+    for_other = dataclasses.replace(REFERENCE, values={"other": column("x", parse_int)})
+    assert run(names=["src-history"], reference=for_other, crawl=False) \
+        == (0, "src-history: no second source yet for income; nothing was compared\n", "")
     code, _, err = run(names=["incme"], crawl=False)
     assert code == 2 and "unknown crawler or Field 'incme' (did you mean 'income'?)" in err
 

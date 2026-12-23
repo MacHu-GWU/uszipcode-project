@@ -12,7 +12,7 @@ boundary, water included. A ZCTA that crosses the 180th meridian would have
 
 from ..core import Field, column, parse_float
 
-SOURCE = "Census TIGER/Line 2025 ZCTA, full-resolution boundary"
+SOURCE = "Census TIGER/Line ZCTA file, full-resolution boundary"  # no year: the edition is one constant in the crawler
 
 FIELDS = (
     Field(

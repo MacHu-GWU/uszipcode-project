@@ -11,9 +11,9 @@ import os
 import pytest
 
 from uszipcode.data import fetch
-from uszipcode.data.cli import _changes
+from uszipcode.data.cli import _changes, _crawl_line
 from uszipcode.data.core import ContractError, Crawler, Download, Field, Paths, column, parse_int
-from uszipcode.data.crawl import check_rows, read_meta, read_output, run_crawler, write_output
+from uszipcode.data.crawl import changes_between, check_rows, read_meta, read_output, run_crawler, write_output
 
 from fakes import FakeOpener
 
@@ -192,12 +192,14 @@ def test_a_run_says_what_it_changed(tmp_path, monkeypatch):
     row = {"n": 1, "x": 0.5, "s": "a"}
     first = [("10001", row), ("10002", row), ("10003", row)]
     assert changes(*first) is None  # nothing to compare with
-    assert changes(*first) == {"new": 0, "gone": 0, "values": {}}
+    assert changes(*first) == {"new": 0, "gone": 0, "values": {}, "examples": {}}
     # 10001 is gone and 10004 is new; a value that became NULL has changed too; the most changed Field first
     assert changes(("10002", dict(row, n=2, s="b")), ("10003", dict(row, n=None)), ("10004", row)) \
-        == {"new": 1, "gone": 1, "values": {"n": 2, "s": 1}}
+        == {"new": 1, "gone": 1, "values": {"n": 2, "s": 1},
+            "examples": {"n": ("10002", 1, 2), "s": ("10002", "a", "b")}}
     changed = changes(("10002", {"n": 9, "x": 9, "s": "z"}), ("10003", dict(row, n=None)), ("10004", row))
     assert list(changed["values"]) == ["n", "x", "s"]  # as often: in the order of the columns
+    assert changed["examples"] == {"n": ("10002", 2, 9), "x": ("10002", 0.5, 9.0), "s": ("10002", "b", "z")}
     # other Fields are claimed now: the old output cannot be compared
     fewer = Crawler("src", ("n", "s"), (Download("src.csv", URL),), _parse_ok)
     assert changes(("10002", row), crawler=fewer) is None
@@ -206,17 +208,57 @@ def test_a_run_says_what_it_changed(tmp_path, monkeypatch):
     rows = [("10001", dict(row, year=2023)), ("10001", dict(row, year=2024))]
     assert changes(*rows, crawler=history) is None
     assert changes(rows[0], ("10001", dict(row, year=2024, x=0.7)), ("10001", dict(row, year=2025)), crawler=history) \
-        == {"new": 1, "gone": 0, "values": {"x": 1}}
+        == {"new": 1, "gone": 0, "values": {"x": 1}, "examples": {"x": (("10001", 2024), 0.5, 0.7)}}
+
+
+def test_the_example_of_a_change_is_the_largest_one():
+    """Whoever reads "2,028 values changed" asks next by how much: the report names the largest change itself."""
+    old = {"10001": (1, "a", True), "10002": (5, "a", True), "10003": (None, "a", True), "10004": (7, "a", True),
+           "10009": (0, "a", True)}
+    new = {"10001": (2, "a", True), "10002": (9, "b", True), "10003": (4, "c", False), "10004": (3, "a", True),
+           "10005": (1, "a", True)}
+    expected = {"new": 1, "gone": 1, "values": {"n": 4, "s": 2, "b": 1},
+                # n: 10002 and 10004 changed by 4, the smaller key is named; a text or a flag has no size
+                "examples": {"n": ("10002", 5, 9), "s": ("10002", "a", "b"), "b": ("10003", True, False)}}
+    assert changes_between(iter(old.items()), new, ("n", "s", "b")) == expected
+    assert changes_between(reversed(old.items()), new, ("n", "s", "b")) == expected  # whatever the order of the rows
+    # from or to NULL is the example only if no number changed into another number
+    assert changes_between([("10001", [None]), ("10002", [3])], {"10001": [8], "10002": [None]}, ("n",))["examples"] \
+        == {"n": ("10001", None, 8)}
 
 
 def test_the_line_about_the_changes():
-    assert _changes({"new": 0, "gone": 0, "values": {}}) == "the same values as before"
-    assert _changes({"new": 1200, "gone": 0, "values": {}}) \
+    assert _changes({"new": 0, "gone": 0, "values": {}, "examples": {}}) == "the same values as before"
+    assert _changes({"new": 1200, "gone": 0, "values": {}, "examples": {}}) \
         == "changed: 1,200 new rows, 0 gone; values changed in the other rows: none"
     many = {"f%02d" % i: 5000 - i for i in range(15)}
-    assert _changes({"new": 0, "gone": 3, "values": many}) \
-        == ("changed: 0 new rows, 3 gone; values changed in the other rows: "
-            + ", ".join("f%02d %s" % (i, format(5000 - i, ",")) for i in range(12)) + ", and 3 more Fields")
+    lines = _changes({"new": 0, "gone": 3, "values": many, "examples": {name: ("10001", 1.5, 2) for name in many}})
+    assert lines.split("\n") == [
+        "changed: 0 new rows, 3 gone; values changed in the other rows: "
+        + ", ".join("f%02d %s" % (i, format(5000 - i, ",")) for i in range(12)) + ", and 3 more Fields",
+        "  the largest change of each (of a text, the first): " + "; ".join("f%02d 10001: 1.5 -> 2" % i for i in range(12))]
+    # the key of a history row, no value, and a text too long for a line
+    assert _changes({"new": 0, "gone": 0, "values": {"s": 1}, "examples": {"s": (("10001", 2024), None, "x" * 50)}}) \
+        .endswith("\n  the largest change of each (of a text, the first): s 10001 2024: NULL -> " + "x" * 40 + "...")
+    # two databases can have other columns
+    assert _changes({"new": 0, "gone": 0, "values": {}, "examples": {}, "columns": {"new": [], "gone": []}}) \
+        == "the same values as before"
+    assert _changes({"new": 0, "gone": 1, "values": {}, "examples": {}, "columns": {"new": ["a", "b"], "gone": []}}) \
+        == ("changed: 0 new rows, 1 gone; values changed in the other rows: none"
+            "\n  columns not compared: 2 new (a, b), 0 gone (none)")
+
+
+def test_the_line_about_the_downloads():
+    """A large file can need several requests, and the other files can come from the cache: the line says both."""
+    summary = {"crawler": "src", "ran": True, "files": 2, "requests": 2, "downloaded": 1, "fetched": ["2026-11-09", "2026-12-23"],
+               "rows": 3, "skipped_keys": 0, "path": "src.csv", "changes": None}
+    assert _crawl_line(summary) \
+        == "src: 2 file(s) (1 downloaded now with 2 request(s), 1 from the cache), 3 rows, 0 skipped keys -> src.csv"
+    assert _crawl_line(dict(summary, downloaded=2)) \
+        == "src: 2 file(s) (2 downloaded now with 2 request(s)), 3 rows, 0 skipped keys -> src.csv"
+    assert _crawl_line(dict(summary, downloaded=0, requests=0)) == (
+        "src: 2 file(s) (cached 2026-11-09, 2026-12-23, 0 requests; add -- --refresh to look for changed files), "
+        "3 rows, 0 skipped keys -> src.csv")
 
 
 def test_run_crawler_writes_output_and_keeps_it_on_failure(tmp_path, monkeypatch):
@@ -225,6 +267,7 @@ def test_run_crawler_writes_output_and_keeps_it_on_failure(tmp_path, monkeypatch
     monkeypatch.setattr(fetch, "urlopen", opener)
     summary = run_crawler(_crawler(_parse_ok), FIELDS, paths)
     assert (summary["crawler"], summary["requests"], summary["files"], summary["rows"]) == ("src", 1, 1, 2)
+    assert summary["downloaded"] == 1
     csv_path = os.path.join(paths.crawler_out_dir, "src.csv")
     with open(csv_path, "rb") as fh:
         good = fh.read()
@@ -244,7 +287,9 @@ def test_run_crawler_writes_output_and_keeps_it_on_failure(tmp_path, monkeypatch
     assert len(opener.calls) == 1  # the failed runs used the cache
 
     # the first run has nothing to compare with; the same rows again are no change
-    assert run_crawler(_crawler(_parse_ok), FIELDS, paths)["changes"] == {"new": 0, "gone": 0, "values": {}}
+    summary = run_crawler(_crawler(_parse_ok), FIELDS, paths)
+    assert summary["changes"] == {"new": 0, "gone": 0, "values": {}, "examples": {}}
+    assert (summary["downloaded"], summary["requests"]) == (0, 0)  # from the cache
 
     # nothing changed at the source: the parser does not run again (this one would crash)
     summary = run_crawler(_crawler(_parse_crash), FIELDS, paths, refresh=True)

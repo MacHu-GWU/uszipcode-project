@@ -409,6 +409,14 @@ def test_every_yearly_source_has_its_edition():
     assert editions["census-dhc"] == editions["census-decennial"] == []
 
 
+def test_no_description_names_the_edition_in_use():
+    """A new edition is one constant in the crawler: a description with that year in it would be wrong afterwards."""
+    catalog = dict(CATALOG, **HISTORY_CATALOG)
+    named = [(c.name, name, e.year) for c in CRAWLERS for e in c.editions for name in c.fields
+             if str(e.year) in catalog[name].description]
+    assert named == []
+
+
 def test_acs_vintage_is_in_the_urls_and_file_names():
     old = census_acs5.crawler_for(2023)
     assert all("/data/2023/acs/acs5?" in d.url and d.filename.startswith("acs5_2023_") for d in old.downloads)

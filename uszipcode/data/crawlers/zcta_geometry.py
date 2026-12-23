@@ -3,7 +3,7 @@
 """
 zcta-geometry: the shape of a ZCTA. Two downloads, no key:
 
-- Census TIGER/Line 2025 ZCTA shapefile (about 529 MB), the full-resolution
+- Census TIGER/Line ZCTA shapefile of ``TIGER_YEAR`` (about 529 MB), the full-resolution
   boundaries of the 2020 ZCTAs. Only one thing is read from it: the box that each
   shape record carries (``Xmin``, ``Ymin``, ``Xmax``, ``Ymax``, as the shapefile
   specification names them).
@@ -26,7 +26,7 @@ import zipfile
 from ..core import Crawler, Download, Edition, field_names
 from ..fields import bounds, polygon
 
-TIGER_YEAR = 2025
+TIGER_YEAR = 2026
 TIGER = Edition("Census TIGER/Line, ZCTA file", TIGER_YEAR,
                 "https://www2.census.gov/geo/tiger/TIGER{year}/ZCTA520/tl_{year}_us_zcta520.zip")
 TIGER_FILENAME = "tl_%d_us_zcta520.zip" % TIGER_YEAR

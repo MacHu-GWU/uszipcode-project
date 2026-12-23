@@ -180,5 +180,5 @@ def test_refresh_runs_only_what_changed(world, capsys):
     opener.etag = '"new"'
     assert _run(paths, "crawl", "files", "--refresh") == 0
     out = capsys.readouterr().out
-    assert "files: 2 file(s) (downloaded now, 4 request(s)), 1 rows" in out and out.endswith("\n  the same values as before\n")
+    assert "files: 2 file(s) (2 downloaded now with 4 request(s)), 1 rows" in out and out.endswith("\n  the same values as before\n")
     assert len(opener.calls) == 2

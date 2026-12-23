@@ -347,6 +347,50 @@ def test_a_compressed_field_is_a_zlib_blob_in_sqlite_and_text_in_the_csv(world):
         assert (zlib.decompress(blob).decode("utf-8") if blob is not None else "") == text[zipcode]
 
 
+def test_a_build_says_what_it_changed_in_the_database(world, monkeypatch, capsys):
+    """After a new edition or a change of the code, nobody has to keep a copy of the old database to see the effect."""
+    fields = [dataclasses.replace(f, compressed=f.name == "f03") for f in world.fields]  # a blob is compared as its text
+    with_ratio = fields + [_ratio_field("f01_per_f02", "f01", "f02")]
+
+    def build(fields=fields):
+        return build_mod.build(fields, world.crawlers, world.paths, pk_set=world.pk_csv)["changes"]
+
+    def said(fields=fields):
+        capsys.readouterr()
+        assert main(["build", "--pk-set", world.pk_csv], fields=fields, crawlers=world.crawlers, paths=world.paths) == 0
+        return [line for line in capsys.readouterr().out.split("\n") if line.startswith(("Compared", "  the", "  columns"))]
+
+    same = {"new": 0, "gone": 0, "values": {}, "examples": {}, "columns": {"new": [], "gone": []}}
+    compared = "Compared with the db_pks_fake.sqlite that was there: "
+    assert said() == [] and build() == same  # the first build has nothing to compare with
+    assert said() == [compared + "the same values as before"]
+
+    # the source of fake-1 changes: it has one of the PKs (00538), and its Fields are f01, f03 and f05
+    served = dict(world.served, **{"https://fake.test/fake-1.csv": world.source_bytes(0, bump=1)})
+    monkeypatch.setattr(fetch, "urlopen", FakeOpener(served))
+    assert main(["crawl", "fake-1", "--refresh", "--force"], fields=fields, crawlers=world.crawlers, paths=world.paths) == 0
+    assert said() == [
+        compared + "changed: 0 new rows, 0 gone; values changed in the other rows: f01 1, f03 1, f05 1",
+        "  the largest change of each (of a text, the first): f01 00538: 100 -> 107; f03 00538: v1_2 -> v1_2b; f05 00538: 1.5 -> 2.5"]
+    assert build() == same
+
+    # another column in the catalog: it is named, and the others are compared
+    assert build(with_ratio) == dict(same, columns={"new": ["f01_per_f02"], "gone": []})
+    assert said() == [compared + "changed: 0 new rows, 0 gone; values changed in the other rows: none",
+                      "  columns not compared: 0 new (none), 1 gone (f01_per_f02)"]
+
+    # another PK set under the same name: rows come and go
+    with open(world.pk_csv, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("zipcode\n00538\n99001\n")
+    assert build() == dict(same, new=1, gone=2)
+
+    # a file that is no database of this pipeline is replaced without a word
+    for content in (b"not a database", b""):
+        with open(os.path.join(world.paths.db_out_dir, "db_pks_fake.sqlite"), "wb") as fh:
+            fh.write(content)
+        assert said() == [] and build() == same
+
+
 def test_a_large_pk_set_gets_no_csv(world, monkeypatch):
     csv_path = _build(world)["files"]["csv"]
     assert os.path.exists(csv_path)

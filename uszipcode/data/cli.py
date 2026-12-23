@@ -35,6 +35,7 @@ from .crawl import run_crawler
 
 
 MAX_NAMED = 12  # Fields named in one line
+MAX_SHOWN = 40  # characters of a value in the line about the changes
 
 
 def _rel(path: str) -> str:
@@ -69,7 +70,9 @@ def _crawl_line(s: dict) -> str:
         return "%s: nothing changed at the source (%d request(s)), so nothing to run; %d rows stay in %s" % (
             s["crawler"], s["requests"], s["rows"], _rel(s["path"]))
     if s["requests"]:
-        how = "downloaded now, %d request(s)" % s["requests"]
+        how = "%d downloaded now with %d request(s)" % (s["downloaded"], s["requests"])
+        if s["downloaded"] < s["files"]:
+            how += ", %d from the cache" % (s["files"] - s["downloaded"])
     else:
         how = "cached %s, 0 requests; add -- --refresh to look for changed files" % ", ".join(s["fetched"])
     line = "%s: %d file(s) (%s), %d rows, %d skipped keys -> %s" % (
@@ -83,13 +86,30 @@ def _named(fields: Sequence[str]) -> str:
     return ", ".join([*fields[:MAX_NAMED], "and %d more Fields" % more] if more > 0 else fields)
 
 
+def _shown(value) -> str:
+    """A key or a value for the line about the changes."""
+    if value is None:
+        return "NULL"
+    text = " ".join(map(str, value)) if isinstance(value, tuple) else str(value)  # a history key is (zipcode, year)
+    return text if len(text) <= MAX_SHOWN else text[:MAX_SHOWN] + "..."
+
+
 def _changes(changes: dict) -> str:
-    """What the run changed in the output, in one line."""
-    if not any(changes.values()):
+    """What a run changed: one line with the numbers, and one with an example for each Field (see ``changes_between``)."""
+    columns = changes.get("columns") or {"new": [], "gone": []}  # of a database: the columns that the other one does not have
+    if not (changes["new"] or changes["gone"] or changes["values"] or columns["new"] or columns["gone"]):
         return "the same values as before"
-    return "changed: %s new rows, %s gone; values changed in the other rows: %s" % (
+    line = "changed: %s new rows, %s gone; values changed in the other rows: %s" % (
         format(changes["new"], ","), format(changes["gone"], ","),
         _named(["%s %s" % (name, format(n, ",")) for name, n in changes["values"].items()]) or "none")
+    examples = ["%s %s: %s -> %s" % (name, _shown(key), _shown(before), _shown(after))
+                for name, (key, before, after) in changes["examples"].items()]
+    if examples:
+        line += "\n  the largest change of each (of a text, the first): " + "; ".join(examples[:MAX_NAMED])
+    if columns["new"] or columns["gone"]:
+        line += "\n  columns not compared: %d new (%s), %d gone (%s)" % (
+            len(columns["new"]), _named(columns["new"]) or "none", len(columns["gone"]), _named(columns["gone"]) or "none")
+    return line
 
 
 def _unknown(what: str, name: str, options: Sequence[str]) -> str:
@@ -179,28 +199,34 @@ def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
         if args.command == "verify":
             require_valid(fields, crawlers, paths.mise_toml, history_fields, references)
             selected = [] if args.names else list(references)
+            crawler_names = [c.name for c in crawlers]
+            known = crawler_names + [f.name for f in (*fields, *history_fields)]
             for name in args.names:
-                found = _references_of(name, crawlers, references)
-                if not found:
-                    known = [c.name for c in crawlers] + [f.name for f in (*fields, *history_fields)]
-                    print("no reference for %s yet: see \"Verify the data\" in uszipcode/data/README.md" % name
-                          if name in known else _unknown("crawler or Field", name, known) + "; `check` lists them",
-                          file=sys.stderr)
+                if name not in known:
+                    print(_unknown("crawler or Field", name, known) + "; `check` lists them", file=sys.stderr)
                     return 2
-                selected += [r for r in found if r not in selected]
+                selected += [r for r in _references_of(name, crawlers, references) if r not in selected]
             passed = True
             for reference in selected:
                 results = verify_mod.verify(reference, fields, history_fields, crawlers, paths)
                 print(verify_mod.describe(reference, results), flush=True)
                 passed = passed and all(r.passed for r in results)
+            # what was asked for and has no second source: say so, or it seems to be verified
             for crawler in (c for c in crawlers if c.name in args.names):
                 rest = [name for name in crawler.fields if not any(name in r.values for r in selected)]
                 if rest:
-                    print("%s: no second source yet for %s" % (crawler.name, _named(rest)))
+                    print("%s: no second source yet for %s%s" % (
+                        crawler.name, _named(rest), "; nothing was compared" if len(rest) == len(crawler.fields) else ""))
+            for name in args.names:
+                if name not in crawler_names and not any(name in r.values for r in selected):
+                    print("%s: no second source yet; nothing was compared" % name)
             return 0 if passed else 2
         if args.command == "build":
             coverage = build_mod.build(fields, crawlers, paths, pk_set=args.pk_set, history_fields=history_fields)
             print(build_mod.describe_coverage(coverage))
+            if coverage["changes"] is not None:
+                print("Compared with the %s that was there: %s"
+                      % (os.path.basename(coverage["files"]["sqlite"]), _changes(coverage["changes"])))
             written = list(coverage["files"].values()) + [coverage["files"]["sqlite"][:-len(".sqlite")] + "_coverage.json"]
             print("wrote %s and %s" % (", ".join(_rel(p) for p in written[:-1]), _rel(written[-1])))
             return 0

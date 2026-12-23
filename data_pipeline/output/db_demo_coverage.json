@@ -2312,11 +2312,11 @@
           "sha256": "c69a4ede8aebebfc7ed3a98a9075c6aaa1b75d514a129bc5c662fd806d2f3d17",
           "fetched_at_utc": "2026-11-09T19:49:01Z"
         },
-        "tl_2025_us_zcta520.zip": {
-          "url": "https://www2.census.gov/geo/tiger/TIGER2025/ZCTA520/tl_2025_us_zcta520.zip",
-          "bytes": 529118424,
-          "sha256": "e87129634eefe8719ef06ce4cfdf6588520be2e359360e590aaae90e4afb1911",
-          "fetched_at_utc": "2026-11-09T19:47:34Z"
+        "tl_2026_us_zcta520.zip": {
+          "url": "https://www2.census.gov/geo/tiger/TIGER2026/ZCTA520/tl_2026_us_zcta520.zip",
+          "bytes": 529334982,
+          "sha256": "563a12245eacd2d2f9bafe58314e918fbf70dedd33750b1fff8a280acb317d12",
+          "fetched_at_utc": "2026-12-23T05:59:15Z"
         }
       }
     }

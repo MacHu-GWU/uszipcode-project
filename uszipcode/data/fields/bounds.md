@@ -1,6 +1,6 @@
 # bounds
 
-Columns: `bounds_west`, `bounds_east`, `bounds_north`, `bounds_south`. `radius_in_miles` is derived from them.
+Columns: `bounds_west`, `bounds_east`, `bounds_north`, `bounds_south`. [`radius_in_miles`](radius_in_miles.md) is derived from them.
 
 | Part | Code | Command |
 |---|---|---|
@@ -18,8 +18,9 @@ the full boundary, water included.
 - **West is less than east**: no ZCTA crosses the 180th meridian. One that did would have `bounds_west` > `bounds_east`.
 - **A box can be much larger than the place.** A ZCTA with far-apart parts has one box around all of them: that of 99503 in Anchorage
   is 8.4 degrees wide.
-- **It is not the box of `polygon`.** That column ends at the shore and is of 2020. For 350 ZCTAs the box reaches more than a mile
-  beyond it (18 miles for 93940 in Monterey), and for 26 the polygon reaches more than 0.1 mile beyond the box of 2026.
+- **It is not the box of [`polygon`](polygon.md).** That column ends at the shore and is of 2020. For 350 ZCTAs the box reaches
+  more than a mile beyond it (18 miles for 93940 in Monterey), and for 26 the polygon reaches more than 0.1 mile beyond the box
+  of 2026.
 
 The validators allow -180 to 180 for a longitude and -15 to 72 for a latitude, and expect at least 33,000 values of each. The ZCTAs
 lie between American Samoa (14.4 degrees south) and the north coast of Alaska (71.3 north), and none lies between 64.5 degrees west

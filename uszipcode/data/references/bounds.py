@@ -11,29 +11,17 @@ With the box of another ZCTA (rows that were mixed up), or with longitude and la
 thousands of points lie outside. A box that is too large still holds its point: this does not find it.
 """
 
-import csv
-import io
-import zipfile
-
 from ..core import Download, Reference, column, parse_float
-from ..crawlers import zcta_geometry
+from ..crawlers import zcta_geometry, zip_basics
 
 YEAR = zcta_geometry.TIGER_YEAR
-FILENAME = "%d_Gaz_zcta_national.zip" % YEAR
-URL = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/%d_Gazetteer/%s" % (YEAR, FILENAME)
+URL = zip_basics.ZCTAS.url_of(YEAR)  # the file of zip-basics, of the year of the boundaries
+FILENAME = URL.rsplit("/", 1)[-1]
 
 
 def parse(files):
-    with zipfile.ZipFile(files[FILENAME]) as z:
-        member, = [name for name in z.namelist() if name.lower().endswith(".txt")]
-        text = z.read(member).decode("utf-8")
-    # the cells are separated by "|" or by tabs, and some are padded with spaces: it depends on the year
-    rows = csv.reader(io.StringIO(text), delimiter="|" if "|" in text.split("\n", 1)[0] else "\t")
-    header = [name.strip() for name in next(rows)]
-    for row in rows:
-        if row:
-            cells = dict(zip(header, (cell.strip() for cell in row)))
-            yield cells["GEOID"], cells
+    for row in zip_basics.read_gazetteer(files[FILENAME])[1]:
+        yield row["GEOID"], row
 
 
 LONGITUDE, LATITUDE = column("INTPTLONG", parse_float), column("INTPTLAT", parse_float)

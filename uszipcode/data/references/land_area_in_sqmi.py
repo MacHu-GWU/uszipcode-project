@@ -10,11 +10,10 @@ nearly all of the areas are within 1%, not all. In another unit, or one row off,
 
 import csv
 
-from ..core import Download, Reference
+from ..core import SQUARE_METERS_PER_SQUARE_MILE, Download, Reference
 
 FILENAME = "tab20_zcta520_county20_natl.txt"
 URL = "https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/" + FILENAME
-SQUARE_METERS_PER_SQUARE_MILE = 2589988.110336
 
 
 def parse(files):

@@ -10,9 +10,9 @@ and how exact the agreement must be. It imports only ``..core`` and ``..crawlers
 year in use).
 """
 
-from . import bounds, land_area_in_sqmi, median_household_income
+from . import bounds, land_area_in_sqmi, median_household_income, polygon, radius_in_miles
 
 #: every module of this folder, in the order of the catalog; ``check`` fails if one is left out (rule L1)
-MODULES = (land_area_in_sqmi, bounds, median_household_income)
+MODULES = (land_area_in_sqmi, bounds, radius_in_miles, median_household_income, polygon)
 
 REFERENCES = [m.REFERENCE for m in MODULES]

@@ -8,11 +8,15 @@ that reaches its corners, so the whole ZCTA lies inside that circle. The 2.x col
 no documented definition. Its values are whole miles (below one mile, multiples of 300 feet), and
 for 81% of the ZIPs that have one, half the diagonal of the 2.x box is within one mile or 25% of it.
 The radius of a circle with the area of the ZCTA is within that distance for 18%.
+
+The validator allows 0 to 200 miles; ``build`` applies it. The smallest radius is 0.03 miles (38503)
+and the largest 141 (99503 in Anchorage, whose box reaches 8.4 degrees to the west). In kilometers the
+largest would be 227, and in meters or feet nearly every radius is above 200.
 """
 
 import math
 
-from ..core import EARTH_RADIUS_MILES, Field, half_diagonal_miles
+from ..core import EARTH_RADIUS_MILES, Field, Validator, half_diagonal_miles
 
 FIELDS = (
     Field(
@@ -24,6 +28,7 @@ FIELDS = (
         unit="miles",
         inputs=("bounds_west", "bounds_east", "bounds_north", "bounds_south"),
         extract=half_diagonal_miles("bounds_west", "bounds_east", "bounds_north", "bounds_south"),
+        validator=Validator(low=0, high=200),
         examples=(
             # a box that spans half the equator: its diagonal is half the circumference
             ({"bounds_west": -90.0, "bounds_east": 90.0, "bounds_north": 0.0, "bounds_south": 0.0},

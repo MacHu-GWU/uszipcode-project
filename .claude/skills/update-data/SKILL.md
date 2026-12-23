@@ -25,8 +25,8 @@ root of the repository. In a new clone run `mise trust`, `mise install` and `mis
 5. **Compare with a second source**: `mise run pipeline-verify -- <name of the crawler>`. It names the Fields that have no second
    source yet; nothing is compared for them, and that is no failure. If values of such a Field changed, look yourself at the
    ZIPs that step 4 named: find their rows in the new file in `data_pipeline/.cache/crawlers/<name>/` (a text file, some inside a
-   zip) and compare them with `data_pipeline/output/crawlers/<name>.csv`. Say in the report that you did only that. A shapefile
-   cannot be read as text: say that nothing was compared.
+   zip) and compare them with `data_pipeline/output/crawlers/<name>.csv`. Say in the report that you did only that. The Fields
+   derived from those of the crawler are compared too (`radius_in_miles` with the `bounds_*`).
 6. **Build and test**: `mise run pipeline-build`, `mise run pipeline-build -- --pk-set full`, `mise run pipeline-test`.
    - Each build says how the database differs from the one it replaces, in the same way as the crawler. Only the Fields of
      step 4 and those derived from them may be named (`population_density` from the land area, `radius_in_miles` from the

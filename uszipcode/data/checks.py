@@ -217,15 +217,17 @@ def _check_claims(fields: Sequence[Field], crawlers: Sequence[Crawler],
     return problems
 
 
-def _check_references(references: Sequence[Reference], crawlers: Sequence[Crawler]) -> list[str]:
+def _check_references(references: Sequence[Reference], crawlers: Sequence[Crawler],
+                      fields: Sequence[Field] = ()) -> list[str]:
     problems = []
-    claimed = owners(crawlers)
+    known = [*owners(crawlers), *(f.name for f in fields if f.inputs)]
     for r in references:
         for name in r.values:
-            if name not in claimed:
-                problems.append("[V1] Reference %r has values for %r, which no crawler fills%s: fix the name."
-                                % (r.name, name, _did_you_mean(name, claimed)))
-        own = {d.url for c in crawlers if set(c.fields) & set(r.values) for d in c.downloads}
+            if name not in known:
+                problems.append("[V1] Reference %r has values for %r, which no crawler fills and which is not derived%s: "
+                                "fix the name." % (r.name, name, _did_you_mean(name, known)))
+        # of a derived Field: the files of the crawlers of its inputs
+        own = {d.url for name in r.values for c in crawlers_of(name, fields, crawlers) for d in c.downloads}
         problems += ["[V2] Reference %r downloads %s, which the crawler reads too: a file cannot verify itself, use another source."
                      % (r.name, d.url) for d in r.downloads if d.url in own]
         if not (r.values and r.downloads and 0 <= r.tolerance < 1 and 0 < r.min_agreement <= 1):
@@ -236,6 +238,8 @@ def _check_references(references: Sequence[Reference], crawlers: Sequence[Crawle
             if name not in r.values or limits.count(name) > 1:
                 problems.append("[V3] Reference %r names a limit (at_most, at_least) for %r: a limit is for a Field of its values, "
                                 "and a Field has one." % (r.name, name))
+        problems += ["[V3] Reference %r names a measure for %r: a measure is for a Field of its values." % (r.name, name)
+                     for name in r.measure if name not in r.values]
         problems += _check_downloads("Reference %r" % r.name, r.downloads)
     return problems
 
@@ -297,7 +301,7 @@ def validate(fields: Sequence[Field], crawlers: Sequence[Crawler], mise_toml: st
     problems += _check_crawlers(crawlers) + _check_claims(fields, main)
     if history_fields or history:
         problems += _check_claims(history_fields, history, HISTORY_CATALOG)
-    problems += _check_references(references, crawlers)
+    problems += _check_references(references, crawlers, fields)
     if mise_toml is not None:
         problems += _check_mise(crawlers, mise_toml)
     return problems

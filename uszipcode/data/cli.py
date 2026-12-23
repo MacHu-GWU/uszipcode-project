@@ -117,9 +117,16 @@ def _unknown(what: str, name: str, options: Sequence[str]) -> str:
     return "unknown %s %r%s" % (what, name, " (did you mean %r?)" % close[0] if close else "")
 
 
-def _references_of(name: str, crawlers, references) -> list:
-    """The references for a name: those with values for the Field, or for a Field that the crawler fills."""
-    names = {name}.union(*(c.fields for c in crawlers if c.name == name))
+def _fields_of(crawler, fields) -> list[str]:
+    """What a crawler stands for: the Fields it fills, then those derived from them."""
+    derived = [] if crawler.history else [f.name for f in fields if f.inputs and crawlers_of(f.name, fields, [crawler])]
+    return [*crawler.fields, *derived]
+
+
+def _references_of(name: str, fields, crawlers, references) -> list:
+    """The references for a name: those with values for the Field, or for a Field that the crawler fills or that is
+    derived from one of them."""
+    names = {name}.union(*(_fields_of(c, fields) for c in crawlers if c.name == name))
     return [r for r in references if names & set(r.values)]
 
 
@@ -205,7 +212,7 @@ def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
                 if name not in known:
                     print(_unknown("crawler or Field", name, known) + "; `check` lists them", file=sys.stderr)
                     return 2
-                selected += [r for r in _references_of(name, crawlers, references) if r not in selected]
+                selected += [r for r in _references_of(name, fields, crawlers, references) if r not in selected]
             passed = True
             for reference in selected:
                 results = verify_mod.verify(reference, fields, history_fields, crawlers, paths)
@@ -213,10 +220,11 @@ def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
                 passed = passed and all(r.passed for r in results)
             # what was asked for and has no second source: say so, or it seems to be verified
             for crawler in (c for c in crawlers if c.name in args.names):
-                rest = [name for name in crawler.fields if not any(name in r.values for r in selected)]
+                mine = _fields_of(crawler, fields)
+                rest = [name for name in mine if not any(name in r.values for r in selected)]
                 if rest:
                     print("%s: no second source yet for %s%s" % (
-                        crawler.name, _named(rest), "; nothing was compared" if len(rest) == len(crawler.fields) else ""))
+                        crawler.name, _named(rest), "; nothing was compared" if len(rest) == len(mine) else ""))
             for name in args.names:
                 if name not in crawler_names and not any(name in r.values for r in selected):
                     print("%s: no second source yet; nothing was compared" % name)

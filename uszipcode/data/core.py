@@ -188,6 +188,12 @@ class Reference:
     The value of a Field named in ``at_most`` may not be above the value of the Reference, and that of a Field
     named in ``at_least`` not below it. ``tolerance`` is not used for them.
 
+    No source has the value of some Fields at all: a boundary. ``measure`` says what is compared of such a
+    value instead, ``{Field: function}``: its area, a number that the source has.
+
+    A Reference can be for a derived Field too. Its value is computed from the outputs of the crawlers
+    of its inputs, as ``build`` does it.
+
     ``module`` is the module of these Fields in ``fields/``, where it is not named after the first of them.
     """
 
@@ -199,6 +205,7 @@ class Reference:
     min_agreement: float = 1.0
     at_most: tuple[str, ...] = ()
     at_least: tuple[str, ...] = ()
+    measure: Mapping[str, Callable[[Any], float]] = dataclasses.field(default_factory=dict)
     module: str = ""
 
     @property
@@ -378,6 +385,9 @@ def ratio(numerator: str, denominator: str, scale: float = 1, convert: Callable 
 
 #: mean radius of the Earth in miles (6,371.0088 km)
 EARTH_RADIUS_MILES = 6371.0088 / 1.609344
+
+#: a mile is 1,609.344 m
+SQUARE_METERS_PER_SQUARE_MILE = 2589988.110336
 
 
 def great_circle_miles(lat1: float, lng1: float, lat2: float, lng2: float) -> float:

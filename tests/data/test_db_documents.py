@@ -6,6 +6,7 @@ each rule fails on its own example.
 """
 
 import os
+import re
 
 import pytest
 
@@ -33,7 +34,7 @@ def test_the_real_documents_are_found():
     found = documents.find(ROOT)
     assert {"uszipcode/data/README.md", "data_pipeline/README.md"} < set(found)
     assert {p.split("/")[-2] for p in found if p.endswith("SKILL.md")} == {"add-field", "fix-source", "update-data"}
-    assert documents.noted(ROOT) == {"bounds", "land_area_in_sqmi", "median_household_income"}
+    assert documents.noted(ROOT) == {"bounds", "land_area_in_sqmi", "median_household_income", "polygon", "radius_in_miles"}
 
 
 @pytest.mark.parametrize("name", sorted(documents.noted(ROOT)))
@@ -44,10 +45,23 @@ def test_a_note_has_the_limits_of_the_code(name):
         note = fh.read()
     for field in field_modules((fields, history))[name]:
         for limit in (field.validator.low, field.validator.high, field.validator.min_values):
-            assert format(limit, ",") in note, (field.name, limit)
+            assert limit is None or _has_number(note, format(limit, ",")), (field.name, limit)  # a text has no limits
     for reference in REFERENCES:
         if reference.name == name and reference.tolerance:
-            assert "%g%%" % (100 * reference.min_agreement) in note and "%g%%" % (100 * reference.tolerance) in note
+            for share in (reference.min_agreement, reference.tolerance):
+                assert _has_number(note, "%g%%" % (100 * share)), (name, share)
+
+
+def _has_number(text, number):
+    """As a number of its own: "5%" is not in "87.15%", and "0" not in "200"."""
+    return re.search(r"(?<![\d.,])%s(?!\d|[.,]\d)" % re.escape(number), text) is not None
+
+
+def test_a_number_of_its_own():
+    assert _has_number("allows 0 to 200 miles.", "0") and _has_number("at least 33,000 values", "33,000")
+    assert _has_number("within 1%: the", "1%") and _has_number("(90%)", "90%")
+    assert not _has_number("87.15% agree", "5%") and not _has_number("up to 200", "0") and not _has_number("33,000", "33")
+    assert not _has_number("at 1,000 of them", "000") and not _has_number("0.03%", "3%")
 
 
 @pytest.fixture
@@ -108,7 +122,8 @@ def test_check_reports_a_stale_document(tmp_path, capsys):
 def test_a_complete_field_has_every_part():
     modules = field_modules((fields, history))
     noted = documents.noted(ROOT)
-    assert complete_modules(modules, REFERENCES, noted) == ["land_area_in_sqmi", "bounds", "median_household_income"]
+    assert complete_modules(modules, REFERENCES, noted) \
+        == ["land_area_in_sqmi", "bounds", "radius_in_miles", "median_household_income", "polygon"]
     assert len(modules["median_household_income"]) == 4  # the two columns and their history
     assert len(modules["bounds"]) == 4  # one module, one note and one second source for the four edges
     assert complete_modules(modules, REFERENCES[:1], noted) == ["land_area_in_sqmi"]

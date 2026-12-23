@@ -35,7 +35,7 @@ if a module crosses these lines.
 | **Source row** | one row of a data source under its own column names, e.g. `{"P1_001N": "32612"}` |
 | **Crawler** | a name, the Fields it claims, the files it downloads and a pure `parse()` that yields `(zipcode, source row)`. Every Field is claimed by exactly one crawler |
 | **Edition** | a source that puts every year under its own URL: its name, the year in use and the URL with `{year}` in it. `pipeline-updates` asks for the years after the one in use |
-| **Reference** | a second official source of a Field, never a file its crawler reads: its download, a `parse()`, how to read the value (or a limit for it), and how exact the agreement must be. `pipeline-verify` compares it ZIP by ZIP with the crawler output. `land_area_in_sqmi`, the four `bounds_*` and `median_household_income` have one so far |
+| **Reference** | a second official source of a Field, never a file its crawler reads: its download, a `parse()`, how to read the value (or a limit for it), what to measure of a value that no source has (the area of a boundary), and how exact the agreement must be. `pipeline-verify` compares it ZIP by ZIP with the crawler output. `land_area_in_sqmi`, the four `bounds_*`, `radius_in_miles`, `median_household_income` and `polygon` have one so far |
 | **Derived Field** | a Field with `inputs`: other Fields earlier in the catalog. No crawler claims it; `build` computes it after the join (e.g. `population_density`) |
 | **History Field** | a Field of the second catalog, `HISTORY_FIELDS`, claimed by a history crawler (`history=True`). A history crawler has one row per ZIP and year, and adds a `year` column to its source rows. In the database a history Field `x` is one column, `x_by_year`: the values of the ZIP by year, as JSON |
 | **Compressed Field** | a `str` Field with `compressed=True` (the boundary): text in the crawler output, a zlib BLOB in the database |
@@ -93,15 +93,16 @@ page with the same four sections, and the way through a whole task is a SKILL.
 | 3. Updates: ask before downloading | the `Edition` in the crawler | `mise run pipeline-updates -- <name>` |
 | 4. Verification: compare with a second source | `references/<name>.py` | `mise run pipeline-verify -- <name>` |
 
-Three of the 52 Field modules have all four parts and a note so far (`pipeline-check` counts them):
-[`land_area_in_sqmi`](fields/land_area_in_sqmi.md), [`bounds`](fields/bounds.md) with its four columns, and
-[`median_household_income`](fields/median_household_income.md).
+Five of the 52 Field modules have all four parts and a note so far (`pipeline-check` counts them):
+[`land_area_in_sqmi`](fields/land_area_in_sqmi.md), [`bounds`](fields/bounds.md) with its four columns,
+[`radius_in_miles`](fields/radius_in_miles.md), which is derived from them, [`median_household_income`](fields/median_household_income.md)
+and [`polygon`](fields/polygon.md), a long text.
 
 | SKILL | For |
 |---|---|
 | [`update-data`](../../.claude/skills/update-data/SKILL.md) | a new edition of a source, and the check once a quarter |
 | [`fix-source`](../../.claude/skills/fix-source/SKILL.md) | a source changed and a command fails |
-| [`add-field`](../../.claude/skills/add-field/SKILL.md) | a new column or source, or completing one of the other 49 |
+| [`add-field`](../../.claude/skills/add-field/SKILL.md) | a new column or source, or completing one of the other 47 |
 
 The SKILLs are written for an AI agent (Claude Code finds them by itself in `.claude/skills/`) and read just as well by a person.
 `pipeline-check` fails if a note or SKILL links to a file or names a task that does not exist.
@@ -329,7 +330,7 @@ with how to fix it:
 | F1-F11 | Field names are snake_case, `zipcode` (and `year` for a history Field) is reserved, no duplicates, dtype is `int`/`float`/`str`, a description is given, an `extract` is given, the database fits SQLite's 2,000 columns (F7); only a `str` Field of `FIELDS` is compressed (F8); no history column `<field>_by_year` has the name of a Field (F9); no history Field is marked `simple` (F10); the limits of a validator belong to an `int` or `float` Field and allow at least one value, and a derived Field expects no number of values (F11) |
 | C1-C9 | crawler names are kebab-case and unique; a crawler claims Fields and declares 1 to 100 downloads; filenames are safe and unique; URLs are `https://` and hold no key; a Secret is well formed; no URL is downloaded by two crawlers, except that a history crawler may download a file of one other crawler too (it cannot claim Fields of the main table, so `irs-soi` and `irs-soi-history` both read the latest IRS file) (C8); the year of an Edition is the one its crawler downloads (C9) |
 | K1-K5 | every claim names a Field of the catalog (with "did you mean"; history crawlers claim from `HISTORY_FIELDS`), no Field is claimed twice, **no Field is left unclaimed** unless it is derived; a derived Field is claimed by no crawler (K4) and derives only from Fields before it in `FIELDS` (K5) |
-| V1-V3 | (`check` and `verify` only) a Reference has values for Fields that a crawler fills (V1), downloads no file that this crawler reads (V2), and has a possible tolerance and agreement, and limits only for its own Fields (V3); its downloads follow C5-C7 |
+| V1-V3 | (`check` and `verify` only) a Reference has values for Fields that a crawler fills or that are derived (V1), downloads no file that their crawler reads (V2), and has a possible tolerance and agreement, and limits and measures only for its own Fields (V3); its downloads follow C5-C7 |
 | M0-M2 | `mise.toml` is valid, every crawler has its `crawler-<name>` task (the check prints the block to add), no task points to a missing crawler |
 | N1-N4 | (`check` only) a note has the name of the module next to it and a SKILL that of its folder (N1), a note has its four sections and a SKILL a description (N2), every relative link leads to a file (N3) and every `mise run` names a task (N4), in the notes, the SKILLs and the READMEs |
 | L1 | (`check` only) every module of `fields/`, `crawlers/` and `references/` is listed in its package's `MODULES` |
@@ -533,21 +534,27 @@ mise run pipeline-verify
 compares the two ZIP by ZIP (`-- NAME` for one crawler or Field). It prints the share of ZIPs that agree and the largest
 differences, and for a crawler also the Fields that have no second source yet. It fails, with exit code 2, if fewer agree than
 the Reference asks for. Where there is no second source, it says that nothing was compared; that is no failure. The first run
-downloads the second source (18 MB, 7 MB and 1 MB, no key).
+downloads the second sources (18 MB, 7 MB and three times 1 MB, no key).
 
 | Field | Its crawler reads | Compared with | Must agree |
 |---|---|---|---|
 | `median_household_income`, `median_household_income_moe` and the latest year of their history | the Census Data API | the ACS Summary File, one text file for the whole country | all, exactly |
 | `land_area_in_sqmi` | the Census Gazetteer, in square miles | the 2020 Census relationship file, in square meters | 98%, within 1%: the Census corrects water and land every year |
 | `bounds_west`, `bounds_east`, `bounds_north`, `bounds_south` | the box of each record of the TIGER/Line file | the Census Gazetteer of the same year: the internal point of each ZCTA | all: the point lies in the box |
+| `radius_in_miles` | nothing: `build` computes it from the `bounds_*` | the Census Gazetteer of the same year: the land and water area of each ZCTA | all: the circle around the box is at least as large as the ZCTA |
+| `polygon` | the cartographic boundary file of 2020 | the Census Gazetteer of 2021: the land and water area of each ZCTA | 90%, within 1%: the area of the polygon. It ends at the shore and is drawn for a map |
 
 A second source need not have the value itself. The Gazetteer has no box, but a point that must lie in it. So the Reference of the
-`bounds_*` gives a limit: the west and the south edge are `at_most` the point, the east and the north edge `at_least`.
+`bounds_*` gives a limit: the west and the south edge are `at_most` the point, the east and the north edge `at_least`. No source
+has a boundary a second time, so the Reference of `polygon` names a `measure`: the area of the polygon is compared with the area
+in the Gazetteer. And a derived Field is in no crawler output: `pipeline-verify` computes it as `build` does, from the outputs of
+the crawlers of its inputs.
 
 How many agreed, edition by edition, is at the end of the note of each Field.
 
-To see what it finds, the real values (incomes of 2020-2024, areas of the 2025 Gazetteer, boxes of TIGER/Line 2026) were broken on
-purpose. The validators of `crawl` stop some of these mistakes, `pipeline-verify` all but the last:
+To see what it finds, the real values (incomes of 2020-2024, areas of the 2025 Gazetteer, boxes of TIGER/Line 2026 and their
+radii, polygons of 2020) were broken on purpose. The validators stop some of these mistakes and `pipeline-verify` most of the
+others. What neither of them notices is in the table too:
 
 | Mistake | `crawl` | `pipeline-verify` |
 |---|---|---|
@@ -564,6 +571,15 @@ purpose. The validators of `crawl` stop some of these mistakes, `pipeline-verify
 | longitude and latitude the wrong way round | stops (D8) | 0.02% on two of the edges |
 | one box of 33,791 is that of its neighbor | does not notice | 33,790 of 33,791, all needed |
 | every box half a degree too large, or the boxes of the 2025 edition | does not notice | does not notice: every point lies in them too |
+| radii one row off | does not notice | 78.12% are at least their limit, 100% needed |
+| half of each radius | does not notice | 19.83% |
+| radii in kilometers, or twice each radius | `build` of all ZIPs stops (B4) at the 2 or 7 largest; not a build of the demo set | does not notice: a larger radius is above its limit too |
+| a radius that is 20% too small | does not notice | does not notice: the closest radius is 25% above its limit |
+| polygons one row off | does not notice | 0.68% of the areas agree, 90% needed |
+| a hole counted as land, or only the first part of every `MultiPolygon` | does not notice | 88.56%, or 87.15% |
+| coordinates with three decimals instead of six | does not notice | 83.36% |
+| half of the polygons | stops (D9) | 45.43% |
+| polygons mirrored or moved to the east, or 100 of them missing | does not notice | does not notice: the same areas, or 90.79% |
 
 Two sources of the same agency can share a mistake; this is a check of the pipeline, not of the Census.
 

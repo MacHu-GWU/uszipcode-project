@@ -94,8 +94,9 @@ def _zip_text(path: str, encoding: str) -> str:
         return z.read(members[0]).decode(encoding)
 
 
-def _gazetteer(path):
-    """(header, rows) of a Gazetteer file (pipe- or tab-delimited, depending on the year), every cell stripped."""
+def read_gazetteer(path):
+    """(header, rows) of a Gazetteer file (pipe- or tab-delimited, depending on the year), every cell stripped.
+    Also the reader of the references that compare with a Gazetteer file of another year."""
     text = _zip_text(path, "utf-8")
     delimiter = "|" if "|" in text.split("\n", 1)[0] else "\t"
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
@@ -219,9 +220,9 @@ def _zones_of_places(counties, zones):
 
 
 def parse(files):
-    _, counties = _gazetteer(files[COUNTIES_FILENAME])
+    _, counties = read_gazetteer(files[COUNTIES_FILENAME])
     counties_by_code = {row.get("GEOID"): row for row in counties}
-    zcta_header, zctas = _gazetteer(files[ZCTA_FILENAME])
+    zcta_header, zctas = read_gazetteer(files[ZCTA_FILENAME])
     with open(files[BTS_FILENAME], encoding="utf-8") as fh:
         zones = TimeZones(json.load(fh)["features"])
     county_zones, named_county_zones, state_zones = _zones_of_places(counties, zones)

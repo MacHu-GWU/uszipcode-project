@@ -196,3 +196,68 @@ def test_boxes_in_meters_are_stopped(name):
 def test_half_a_file_of_boxes_is_stopped():
     assert "[D9] Field 'bounds_west' has 16,895 values, but its validator expects at least 33,000" \
         in _error(BOUNDS["bounds_west"], _box_rows("bounds_west", n=16895))
+
+
+# ---------------------------------------------------------------- the polygon and the radius, when broken
+POLYGON = next(f for f in FIELDS if f.name == "polygon")
+RADIUS = next(f for f in FIELDS if f.name == "radius_in_miles")
+SQUARE = '{"type":"Polygon","coordinates":[[[-77.0,38.9],[-76.9,38.9],[-76.9,39.0],[-77.0,39.0],[-77.0,38.9]]]}'
+# real boxes (west, east, north, south) and their radius: 38503 has the smallest; 99503 in Anchorage the largest, its box
+# reaches 8.4 degrees to the west; 20037 in Washington
+RADII = (("38503", -85.506141, -85.505345, 36.16353, 36.162813, 0.033), ("99503", -158.255469, -149.85886, 62.087915, 61.172534, 141.304),
+         ("20037", -77.064696, -77.04624, 38.910414, 38.87131, 1.439))
+
+
+def _polygon_rows(n=33791, without=0):
+    """The source rows of the boundary file; the first ``without`` records have no shape."""
+    return [(z, {"geometry": None if i < without else SQUARE}) for i, z in enumerate(_zips(n))]
+
+
+def test_every_zcta_has_a_polygon():
+    assert _check(POLYGON, _polygon_rows())[1]["non_null"]["polygon"] == 33791
+    assert (POLYGON.validator.low, POLYGON.validator.high) == (None, None)  # a text has no limits
+
+
+def test_half_a_file_of_polygons_is_stopped():
+    assert "[D9] Field 'polygon' has 16,895 values, but its validator expects at least 33,000" \
+        in _error(POLYGON, _polygon_rows(n=16895))
+
+
+def test_many_records_without_a_shape_are_stopped():
+    assert _check(POLYGON, _polygon_rows(without=791))[1]["non_null"]["polygon"] == 33000
+    assert "[D9] Field 'polygon' has 32,999 values" in _error(POLYGON, _polygon_rows(without=792))
+
+
+def _derive_radius(field=RADIUS):
+    catalog = [*BOUNDS.values(), field]
+    rows = [[z, *(dict(zip(("bounds_west", "bounds_east", "bounds_north", "bounds_south"), box))[f.name] for f in catalog[:4]), None]
+            for z, *box, _ in RADII]
+    build_mod.derive(rows, catalog)
+    return {row[0]: row[-1] for row in rows}
+
+
+def test_the_smallest_and_the_largest_radius_pass():
+    radii = _derive_radius()
+    assert {z: round(radii[z], 3) for z in radii} == {z: miles for z, *_, miles in RADII}
+    # a derived Field has as many values as the PK set of a build: no number of values
+    assert (RADIUS.validator.low, RADIUS.validator.high, RADIUS.validator.min_values) == (0, 200, 0)
+
+
+@pytest.mark.parametrize("unit, factor, stopped", [
+    ("kilometers", 1.609344, ["99503"]), ("meters", 1609.344, ["99503", "20037"]), ("feet", 5280, ["99503", "20037"])])
+def test_a_radius_in_another_unit_stops_the_build(unit, factor, stopped):
+    """In kilometers only the largest radii are above the limit, so a small PK set is built without a stop. The
+    smallest radius is below the limit in meters and in feet too: 54 m, 176 feet."""
+    other = dataclasses.replace(RADIUS, extract=lambda row: factor * RADIUS.extract(row))
+    with pytest.raises(ContractError) as e:
+        _derive_radius(other)
+    lines = str(e.value).splitlines()[1:]
+    assert [line.split("zipcode ")[1][:5] for line in lines] == stopped
+    assert all("[B4] derived Field radius_in_miles" in line and line.endswith("is above 200, the highest value its validator allows")
+               for line in lines)
+
+
+def test_the_whole_diagonal_as_the_radius_stops_the_build():
+    twice = dataclasses.replace(RADIUS, extract=lambda row: 2 * RADIUS.extract(row))
+    with pytest.raises(ContractError, match="zipcode 99503: 282.6"):
+        _derive_radius(twice)

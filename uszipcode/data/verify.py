@@ -11,14 +11,18 @@ the right type and size. A second source can.
 A history Field is compared in its latest year: a Reference has one value per ZIP.
 
 Where the second source has no value for a Field but a limit (a point for the edge of a box), the
-value here must be on the right side of it.
+value here must be on the right side of it. Where no source has the value at all (a boundary), a
+measure of it is compared: its area.
+
+A derived Field is in no crawler output. Its value is computed here as ``build`` does it, from the
+outputs of the crawlers of its inputs.
 """
 
 import dataclasses
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from . import fetch
-from .core import Crawler, Field, Paths, Reference, history_column
+from .core import ContractError, Crawler, Field, Paths, Reference, history_column
 from .crawl import check_downloads, check_rows, read_meta, read_output
 
 CACHE_PREFIX = "verify-"
@@ -30,8 +34,8 @@ AT_MOST, AT_LEAST = "at most", "at least"  # the value here, compared with a lim
 class Result:
     """One column of the database compared with its reference."""
 
-    column: str
-    crawler: str
+    column: str  # with the measure, where one is compared: "area_in_sqmi of polygon"
+    crawler: str  # of a derived Field: "derived, " and the crawlers of its inputs
     compared: int  # ZIPs with a value here or there
     differences: tuple[tuple, ...]  # (zipcode, value here, value there) of those that do not agree, the largest first
     min_agreement: float
@@ -79,7 +83,9 @@ def _reference_values(reference: Reference, catalog: Mapping[str, Field], cache_
     """``{Field: {zipcode: value}}`` of the second source: downloaded, parsed and checked like that of a crawler."""
     source = Crawler(CACHE_PREFIX + reference.name, tuple(reference.values), reference.downloads, reference.parse)
     files, _ = fetch.fetch_all(source, cache_dir)
-    fields = {name: dataclasses.replace(catalog[name], extract=extract, validator=None)
+    # the source has the number that a measure gives, whatever the type of the Field
+    fields = {name: dataclasses.replace(catalog[name], extract=extract, validator=None,
+                                        dtype=float if name in reference.measure else catalog[name].dtype)
               for name, extract in reference.values.items()}
     records, _ = check_rows(source, fields, reference.parse(files))
     return {name: {z: values[i] for z, values in records} for i, name in enumerate(reference.values)}
@@ -95,23 +101,65 @@ def _output_values(crawler: Crawler, catalog: Mapping[str, Field], out_dir: str)
     return {name: {z: row[name] for z, row in rows.items()} for name in crawler.fields}, year
 
 
+def _derived_values(field: Field, catalog: Mapping[str, Field], crawlers: Sequence[Crawler],
+                    output: Callable) -> tuple[dict, list[str]]:
+    """``({zipcode: value}, crawlers)`` of a derived Field, for every ZIP that one of its inputs has a row for."""
+    inputs, names = {}, []
+    for name in field.inputs:
+        owner = next((c for c in crawlers if name in c.fields), None)
+        if owner is None:  # derived from a derived Field
+            inputs[name], sources = _derived_values(catalog[name], catalog, crawlers, output)
+        else:
+            inputs[name], sources = output(owner)[0][name], [owner.name]
+        names += [s for s in sources if s not in names]
+    zipcodes = set().union(*inputs.values())
+    return {z: field.extract({name: values.get(z) for name, values in inputs.items()}) for z in zipcodes}, names
+
+
+def _measured(measure: Callable, name: str, values: Mapping) -> dict:
+    """The measure of each value: what is compared where no source has the value itself."""
+    measured = {}
+    for zipcode, value in values.items():
+        try:
+            measured[zipcode] = None if value is None else measure(value)
+        except Exception as e:  # not what the crawler writes: its output is broken
+            raise ContractError("verify: %s of Field %s, zipcode %s, failed: %s: %s"
+                                % (measure.__name__, name, zipcode, type(e).__name__, e))
+    return measured
+
+
 def verify(reference: Reference, fields: Sequence[Field], history_fields: Sequence[Field],
            crawlers: Sequence[Crawler], paths: Paths) -> list[Result]:
-    """Compare every column that ``reference`` has values for: those of the table, then those of its history."""
+    """Compare every column that ``reference`` has values for: those of the table (the derived ones last), then
+    those of its history."""
     catalogs = {False: {f.name: f for f in fields}, True: {f.name: f for f in history_fields}}
     there = _reference_values(reference, {**catalogs[True], **catalogs[False]}, paths.cache_dir)
-    results = []
-    for crawler in sorted(crawlers, key=lambda c: c.history):
-        names = [name for name in reference.values if name in crawler.fields]
-        if not names:
-            continue
-        catalog = catalogs[crawler.history]
-        here, year = _output_values(crawler, catalog, paths.crawler_out_dir)
-        for name in names:
-            limit = limit_of(reference, name)
-            compared, differences = compare(here[name], there[name], reference.tolerance, limit)
-            column = "%s, %d" % (history_column(catalog[name]), year) if crawler.history else name
-            results.append(Result(column, crawler.name, compared, differences, reference.min_agreement, limit))
+    outputs, results = {}, []
+
+    def output(crawler: Crawler):
+        if crawler.name not in outputs:  # read once: a derived Field can need the output of a crawler again
+            outputs[crawler.name] = _output_values(crawler, catalogs[crawler.history], paths.crawler_out_dir)
+        return outputs[crawler.name]
+
+    def result(name: str, column: str, crawler: str, here: Mapping) -> None:
+        limit, measure = limit_of(reference, name), reference.measure.get(name)
+        if measure:
+            column, here = "%s of %s" % (measure.__name__, column), _measured(measure, name, here)
+        compared, differences = compare(here, there[name], reference.tolerance, limit)
+        results.append(Result(column, crawler, compared, differences, reference.min_agreement, limit))
+
+    main = [c for c in crawlers if not c.history]
+    for crawler in main:
+        for name in [name for name in reference.values if name in crawler.fields]:
+            result(name, name, crawler.name, output(crawler)[0][name])
+    for field in fields:
+        if field.inputs and field.name in reference.values:
+            here, sources = _derived_values(field, catalogs[False], main, output)
+            result(field.name, field.name, "derived, " + ", ".join(sources), here)
+    for crawler in (c for c in crawlers if c.history):
+        for name in [name for name in reference.values if name in crawler.fields]:
+            here, year = output(crawler)
+            result(name, "%s, %d" % (history_column(catalogs[True][name]), year), crawler.name, here[name])
     return results
 
 
@@ -121,7 +169,9 @@ def _percent(share: float) -> str:
 
 
 def _value(value) -> str:
-    return "no value" if value is None else str(value)
+    if value is None:
+        return "no value"
+    return str(round(value, 6)) if isinstance(value, float) else str(value)  # a computed value has 16 digits
 
 
 def describe(reference: Reference, results: Sequence[Result]) -> str:

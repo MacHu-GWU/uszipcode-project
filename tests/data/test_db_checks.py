@@ -222,7 +222,8 @@ def _reference(name="a", url="https://other.test/b.csv", **kw):
 
 
 @pytest.mark.parametrize("reference, rule, text", [
-    (_reference("aa"), "V1", "Reference 'aa' has values for 'aa', which no crawler fills (did you mean 'a'?): fix the name."),
+    (_reference("aa"), "V1",
+     "Reference 'aa' has values for 'aa', which no crawler fills and which is not derived (did you mean 'a'?): fix the name."),
     (_reference(url="https://data.test/src-a.csv"), "V2",
      "Reference 'a' downloads https://data.test/src-a.csv, which the crawler reads too: a file cannot verify itself"),
     (_reference(tolerance=-0.1), "V3", "Reference 'a' needs values, downloads, a tolerance from 0 to below 1"),
@@ -232,6 +233,7 @@ def _reference(name="a", url="https://other.test/b.csv", **kw):
     (_reference(at_least=("b",)), "V3",
      "Reference 'a' names a limit (at_most, at_least) for 'b': a limit is for a Field of its values, and a Field has one."),
     (_reference(at_most=("a",), at_least=("a",)), "V3", "Reference 'a' names a limit (at_most, at_least) for 'a': "),
+    (_reference(measure={"b": abs}), "V3", "Reference 'a' names a measure for 'b': a measure is for a Field of its values."),
     (_reference(url="http://other.test/b.csv"), "C6", "Reference 'a': URL http://other.test/b.csv must start with https://."),
 ])
 def test_reference_rules(reference, rule, text):
@@ -243,6 +245,17 @@ def test_reference_rules(reference, rule, text):
 def test_a_reference_can_give_a_limit_and_have_the_name_of_a_group():
     assert validate(BASE_FIELDS, [_crawler()], None, references=[_reference(at_most=("a",), module="group")]) == []
     assert _reference().name == "a" and _reference(module="group").name == "group"
+
+
+def test_a_reference_can_compare_a_measure_and_be_for_a_derived_field():
+    assert validate(BASE_FIELDS, [_crawler()], None, references=[_reference(measure={"a": abs})]) == []
+    fields = BASE_FIELDS + (Field("d", float, "b per a", extract=column("b"), inputs=("a", "b")),)
+    assert validate(fields, [_crawler()], None, references=[_reference("d")]) == []
+    # the file of the crawler of its inputs cannot verify it (V2), and "e" is neither filled nor derived (V1)
+    problems = validate(fields, [_crawler()], None, references=[_reference("d", url="https://data.test/src-a.csv"), _reference("e")])
+    assert [p[:4] for p in problems] == ["[V2]", "[V1]"]
+    assert "Reference 'd' downloads https://data.test/src-a.csv, which the crawler reads too" in problems[0]
+    assert "Reference 'e' has values for 'e', which no crawler fills and which is not derived: fix the name." in problems[1]
 
 
 # --------------------------------------------------------------------------------------- history table

@@ -37,7 +37,8 @@ from .zipcodes import normalize_zip
 from .checks import owners, require_valid
 from .core import (ContractError, Crawler, Field, Paths, PkSetError, SIMPLE_SUFFIX, SQL_TYPES, format_problems,
                    history_column)
-from .crawl import check_downloads, coerce, read_meta, read_output, replace, write_csv, write_json
+from .crawl import check_downloads, coerce, read_meta, read_output, write_csv, write_json
+from .files import replace
 
 #: the minimal example: two standard ZIPs and a PO box ZIP without a ZCTA (so no Census values)
 DEMO_PKS = ("10001", "20013", "20037")

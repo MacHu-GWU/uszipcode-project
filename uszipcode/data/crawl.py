@@ -25,6 +25,7 @@ from typing import Any
 from .zipcodes import normalize_zip
 from . import fetch
 from .core import ContractError, Crawler, Field, Paths, PipelineError
+from .files import replace
 
 MAX_LISTED = 20
 MAX_CELL_CHARS = 1 << 26  # a text value may be long (a GeoJSON boundary); the csv module allows 131,072 by default
@@ -150,7 +151,7 @@ def check_rows(crawler: Crawler, catalog: dict[str, Field],
 
 def write_csv(path: str, header: list[str], rows: Iterable[Sequence]) -> None:
     """
-    UTF-8 without BOM, ``\\n`` line endings, written through ``.part`` + ``os.replace``.
+    UTF-8 without BOM, ``\\n`` line endings, written through ``.part`` + ``replace``.
     A cell: NULL -> empty, int -> str(), float -> repr() (round-trips exactly), str as is.
     """
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -170,14 +171,6 @@ def write_json(path: str, data: dict, sort_keys: bool = True) -> None:
         json.dump(data, fh, indent=2, sort_keys=sort_keys)
         fh.write("\n")
     replace(part, path)
-
-
-def replace(part: str, path: str) -> None:
-    try:
-        os.replace(part, path)
-    except PermissionError:
-        raise PipelineError("cannot replace %s: close programs that have it open (Excel, DB Browser) and run again"
-                            % path) from None
 
 
 def output_paths(crawler: Crawler, out_dir: str) -> tuple[str, str]:

@@ -17,7 +17,7 @@ if a module crosses these lines.
 
 | Where | What | Rule |
 |---|---|---|
-| `uszipcode/data/*.py` | **the functionality**: [`core`](core.py), [`checks`](checks.py), [`fetch`](fetch.py), [`updates`](updates.py), [`crawl`](crawl.py), [`verify`](verify.py), [`build`](build.py), [`documents`](documents.py), [`cli`](cli.py) | knows no data source and no column; only `fetch.py` opens a URL |
+| `uszipcode/data/*.py` | **the functionality**: [`core`](core.py), [`checks`](checks.py), [`fetch`](fetch.py), [`files`](files.py), [`updates`](updates.py), [`crawl`](crawl.py), [`verify`](verify.py), [`build`](build.py), [`documents`](documents.py), [`cli`](cli.py) | knows no data source and no column; only `fetch.py` opens a URL |
 | [`crawlers/`](crawlers) | **one module per data source**; [`__init__.py`](crawlers/__init__.py) holds `CRAWLERS`, the registry | downloads and parses; claims Fields by their modules; cannot open a URL and never reads a value |
 | [`fields/`](fields) | **one module per Field or per group of Fields**; [`__init__.py`](fields/__init__.py) holds `FIELDS`, the catalog | says what the column is and how to read it from a source row; imports only `core` |
 | [`fields/history/`](fields/history) | the same for the history Fields; [`__init__.py`](fields/history/__init__.py) holds `HISTORY_FIELDS` | the same rules |

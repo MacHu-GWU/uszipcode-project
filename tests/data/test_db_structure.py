@@ -104,6 +104,13 @@ def test_a_crawler_only_downloads_and_parses(name, path):
             assert imported == DATABASE or any(_inside(imported, p) for p in allowed_packages), (name, imported)
 
 
+def test_only_files_py_replaces_a_file():
+    """Anywhere else a virus scanner could stop a run on Windows."""
+    for name, path, _ in PIPELINE_MODULES:
+        with open(path, encoding="utf-8") as fh:
+            assert "os.replace" not in fh.read() or name == "data/files.py", name
+
+
 def test_a_crawler_never_reads_a_value_itself():
     for name, path in _modules(os.path.dirname(crawlers.__file__)):
         with open(path, encoding="utf-8") as fh:

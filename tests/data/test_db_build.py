@@ -14,7 +14,7 @@ import zlib
 import pytest
 
 from uszipcode.data import build as build_mod
-from uszipcode.data import fetch
+from uszipcode.data import fetch, files
 from uszipcode.data.checks import task_command
 from uszipcode.data.cli import main
 from uszipcode.data.core import (
@@ -413,6 +413,7 @@ def test_locked_database_gives_a_friendly_message(world, monkeypatch, capsys):
     def locked(src, dst):
         raise PermissionError(13, "The process cannot access the file")
     monkeypatch.setattr(os, "replace", locked)
+    monkeypatch.setattr(files, "sleep", lambda seconds: None)
     assert main(["build", "--pk-set", world.pk_csv], fields=world.fields, crawlers=world.crawlers, paths=world.paths) == 1
     err = capsys.readouterr().err
     assert err.strip() == ("cannot replace %s: close programs that have it open (Excel, DB Browser) and run again"

@@ -120,6 +120,9 @@ def test_a_second_source_that_changed_is_an_error_not_a_difference(run):
 def test_names(run):
     assert run(names=["income"])[1].count("income (src)") == 1
     assert run(names=["src", "income", "src-history"], crawl=False)[1].count("income (src)") == 1  # each reference once
+    # a crawler has Fields without a second source too: say so, or they seem to be verified
+    assert run(names=["src"], crawl=False)[1].endswith("src: no second source yet for other\n")
+    assert "no second source" not in run(names=["income", "src-history"], crawl=False)[1]
     code, out, err = run(names=["other"], crawl=False)
     assert (code, out) == (2, "") and err == 'no reference for other yet: see "Verify the data" in uszipcode/data/README.md\n'
     code, _, err = run(names=["incme"], crawl=False)

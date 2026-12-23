@@ -10,23 +10,29 @@ root of the repository. In a new clone run `mise trust`, `mise install` and `mis
 
 1. **Ask what is new**: `mise run pipeline-updates`, or `mise run pipeline-updates -- NAME` for one crawler or Field. It downloads
    nothing. If nothing is new, say so and stop.
-2. **Read what to expect.** For every Field that the source fills, look for a note `uszipcode/data/fields/<field>.md`. Its section
-   "3. Updates" says what to change and what should come out. Not every Field has a note yet.
+2. **Read what to expect**: the section "3. Updates" of every note `uszipcode/data/fields/*.md` that names this crawler in the table at
+   its top. It says what to change and what should come out. Not every Field has a note yet.
 3. **Change the year.** It is one constant per source, two for the ACS and the IRS: see the table in "Update the data" of the
    README. Change nothing else. Then run `mise run pipeline-check`.
 4. **Run the crawler**: `mise run crawler-<name>`. It downloads the new file, checks it before it replaces the old output, and
    says what changed: new rows, gone rows, and the number of changed values of each Field. Compare this with step 2.
    - It stops with an ID in brackets such as `[D2]`: use the SKILL `fix-source`.
    - Much more or much less changed than expected: find out why before you go on.
-5. **Compare with a second source**: `mise run pipeline-verify -- <name of the crawler>`. "No reference yet" means that no Field of
-   this crawler can be verified this way. Then compare a few ZIPs with the website of the source, and say that you did only that.
-6. **Build and test**: `mise run pipeline-build`, `mise run pipeline-build -- --pk-set full`, `mise run pipeline-test`. The first one
-   also rewrites the committed files `data_pipeline/output/db_demo.csv` and `db_demo_coverage.json`: look at their `git diff`.
-   A test that holds the old year or old values needs the new ones. Say which tests you changed, and why.
-7. **Update the documents**: search the README, the notes, `mise.toml` and the docstrings for the old year, and correct what is about the
-   edition in use: links, numbers of values, results of the verification. A sentence about an earlier run keeps its date and its
-   numbers. Then run `mise run pipeline-check` again: it finds broken links and wrong task names.
-8. **Report**: which source went from which edition to which, what changed, the result of the verification, and what was not updated.
+5. **Compare with a second source**: `mise run pipeline-verify -- <name of the crawler>`. Its last line names the Fields that have none
+   yet, or says that the whole crawler has none. If values of such a Field changed, look up three ZIPs in the new file in `data_pipeline/.cache/crawlers/<name>/`, compare
+   them with `data_pipeline/output/crawlers/<name>.csv`, and say in the report that you did only that.
+6. **Build and test**: `mise run pipeline-build`, `mise run pipeline-build -- --pk-set full`, `mise run pipeline-test`.
+   - The build only joins the outputs of the crawlers and calculates the derived Fields. So nothing changes but what step 4 named and
+     the Fields derived from it. To compare the whole database anyway, copy `data_pipeline/output/db_full.sqlite` before you build.
+   - The first command also rewrites the committed files `data_pipeline/output/db_demo.csv` and `db_demo_coverage.json`: look at their
+     `git diff`.
+   - Change a test only if it fails because of the new edition, and say which and why. Sample rows of an older edition can stay.
+7. **Update the documents**: add a row to the table of results at the end of the note. Search the README, the notes, `mise.toml` and the
+   docstrings for the old year, and correct what is about the edition in use. What is about an earlier run or edition stays as it is.
+   Then run `mise run pipeline-check` again: it finds wrong task names and broken links between our files. It does not open web
+   links: open those you changed.
+8. **Report**: which source went from which edition to which, what changed, the result of the verification, and what was not updated
+   or not verified.
 
 Rules:
 

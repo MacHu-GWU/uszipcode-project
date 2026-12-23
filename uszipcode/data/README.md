@@ -17,7 +17,7 @@ if a module crosses these lines.
 
 | Where | What | Rule |
 |---|---|---|
-| `uszipcode/data/*.py` | **the functionality**: [`core`](core.py), [`checks`](checks.py), [`fetch`](fetch.py), [`updates`](updates.py), [`crawl`](crawl.py), [`verify`](verify.py), [`build`](build.py), [`documents`](documents.py), [`cli`](cli.py) | knows no data source and no column; only `fetch.py` opens a URL |
+| `uszipcode/data/*.py` | **the functionality**: [`core`](core.py), [`checks`](checks.py), [`fetch`](fetch.py), [`files`](files.py), [`updates`](updates.py), [`crawl`](crawl.py), [`verify`](verify.py), [`build`](build.py), [`documents`](documents.py), [`cli`](cli.py) | knows no data source and no column; only `fetch.py` opens a URL |
 | [`crawlers/`](crawlers) | **one module per data source**; [`__init__.py`](crawlers/__init__.py) holds `CRAWLERS`, the registry | downloads and parses; claims Fields by their modules; cannot open a URL and never reads a value |
 | [`fields/`](fields) | **one module per Field or per group of Fields**; [`__init__.py`](fields/__init__.py) holds `FIELDS`, the catalog | says what the column is and how to read it from a source row; imports only `core` |
 | [`fields/history/`](fields/history) | the same for the history Fields; [`__init__.py`](fields/history/__init__.py) holds `HISTORY_FIELDS` | the same rules |
@@ -131,8 +131,9 @@ mise run pipeline-setup
 
 Without mise, `pip install -e ".[data]"` installs pytest (with the library and its requirements), and the
 same commands are `python -m uszipcode.data check | crawl NAME | crawl --all | updates [NAME] | verify [NAME] | build`,
-run from the repository root. Exit codes: 0 success, 2 registry / contract / PK-set / verification problems, 1 download
-and file problems. Expected errors print one message without a traceback.
+run from the repository root; `python -m pytest tests/data` runs the tests. Exit codes: 0 success, 2 registry /
+contract / PK-set / verification problems, 1 download and file problems. Expected errors print one message without a
+traceback.
 
 Five crawlers need a free key, so `crawl-all` needs both keys:
 
@@ -207,7 +208,7 @@ The 2.x table had three more columns, which are not Fields: `post_office_city`, 
 
 | Crawler | Source | Download | Fields |
 |---|---|---|---|
-| `zip-basics` | [HUD-USPS crosswalk](https://www.huduser.gov/portal/datasets/usps_crosswalk.html), Census [2025 Gazetteer](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/) (ZCTA file and counties file), Census ZBP, uszipcode 2.x, BTS [NTAD Time Zones](https://services.arcgis.com/xOi1kZaI0eWDREZv/ArcGIS/rest/services/NTAD_Time_Zones/FeatureServer/0) | 6 files, 30 MB, token for HUD | `zipcode_type` (2.x only), `major_city`, `state` (HUD, else ZBP, else 2.x), `county` (HUD's main county with the Gazetteer name, else 2.x), `county_fips` (HUD), `county_list` (every county of the ZIP, as JSON), `lat`, `lng` (ZCTA internal point), `land_area_in_sqmi`, `water_area_in_sqmi`, `timezone` (the BTS zone at the ZCTA internal point, else at the internal point of the main county, else the zone of the state) |
+| `zip-basics` | [HUD-USPS crosswalk](https://www.huduser.gov/portal/datasets/usps_crosswalk.html), Census [2026 Gazetteer](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2026_Gazetteer/) (ZCTA file and counties file), Census ZBP, uszipcode 2.x, BTS [NTAD Time Zones](https://services.arcgis.com/xOi1kZaI0eWDREZv/ArcGIS/rest/services/NTAD_Time_Zones/FeatureServer/0) | 6 files, 30 MB, token for HUD | `zipcode_type` (2.x only), `major_city`, `state` (HUD, else ZBP, else 2.x), `county` (HUD's main county with the Gazetteer name, else 2.x), `county_fips` (HUD), `county_list` (every county of the ZIP, as JSON), `lat`, `lng` (ZCTA internal point), `land_area_in_sqmi`, `water_area_in_sqmi`, `timezone` (the BTS zone at the ZCTA internal point, else at the internal point of the main county, else the zone of the state) |
 | `zcta-geometry` | Census [TIGER/Line 2025 ZCTA](https://www2.census.gov/geo/tiger/TIGER2025/ZCTA520/) (full-resolution boundaries), Census [cartographic boundary file 2020 ZCTA, 1:500,000](https://www2.census.gov/geo/tiger/GENZ2020/shp/) | 2 files, 596 MB, no key | `bounds_west`, `bounds_east`, `bounds_north`, `bounds_south` (the box of each TIGER/Line record), `polygon` (GeoJSON of the generalized boundary; the last column) |
 | `census-dhc` | 2020 Census DHC through the [Census Data API](https://api.census.gov/data/2020/dec/dhc.html) | 4 requests (at most 50 variables each), 31 MB, key | `population`, `housing_units`, `occupied_housing_units` and 10 distributions, 128 columns: `population_by_gender_*` (2), `population_by_age_*` (36), `children_by_age_*` (42), `population_by_race_*` (7), `families_vs_singles_*` (5), `households_with_kids_*` (2), `head_of_household_by_age_*` (16), `housing_type_*` (7, group quarters), `housing_occupancy_*` (4), `vacancy_reason_*` (7) |
 | `census-acs5` | [ACS 5-year](https://api.census.gov/data/2024/acs/acs5.html), latest vintage (`YEAR = 2024`: 2020-2024, dollars of 2024) | 6 requests (at most 50 variables each), 36 MB, key | `median_age`, `median_home_value`, `median_household_income`, `median_rent`, each with its `_moe` (90% margin of error), `poverty_rate`, and 11 distributions, 128 columns: `owner_occupied_home_values_*` (11), `year_housing_was_built_*` (10), `rental_properties_by_number_of_rooms_*` (4), `monthly_rent_including_utilities_*` (28), `household_income_*` (7), `annual_individual_earnings_*` (40), `employment_status_*` (3), `means_of_transportation_to_work_*` (6), `travel_time_to_work_in_minutes_*` (8), `educational_attainment_*` (8), `school_enrollment_age_3_to_17_*` (3) |
@@ -389,7 +390,7 @@ columns, each identical to the same column of `db_full.sqlite`):
 | `zipcode_type` | 42,724 (the 6 ZIPs newer than 2.x have none) |
 | `county` | 41,866 |
 | `county_fips`, `county_list` | 39,475 (HUD only); the lists hold 54,561 counties: 28,096 ZIPs have one, 8,298 two, 2,520 three, 561 four to seven |
-| `timezone` | 41,905: 33,791 from the ZCTA point, 5,752 from the HUD county, 592 from the county 2.x names, 1,770 from the state |
+| `timezone` | 41,905: 33,791 from the ZCTA point, 5,752 from the HUD county, 2,291 from the county 2.x names, 71 from the state |
 | `lat`, `lng`, `land_area_in_sqmi`, `water_area_in_sqmi`, the 4 `bounds_*`, `radius_in_miles`, `polygon` | 33,791 |
 | `population`, `population_density`, the housing counts and the 128 DHC distribution columns | 33,774 |
 | the 128 ACS distribution columns | 33,772 |
@@ -407,7 +408,8 @@ with the one before (tables `zipcode_data` and `zipcode_history`, `polygon` as t
 of all 42,730 rows are identical, every boundary decompresses to the same text, and the JSON columns hold
 exactly the 3,522,533 values of the 532,117 rows of the old history table.
 
-Checked against earlier work:
+Checked against earlier work in November 2026, with the 2025 Gazetteer. In the 2026 edition, in use since 2026-12-22, some
+points and areas are different, and so is `population_density`:
 
 - `major_city`, `state` and `zipcode_type` match `zipcode_universe.csv` row by row.
 - The 4,323,072 DHC distribution values (33,774 ZCTAs x 128 columns), `water_area_in_sqmi` and
@@ -453,7 +455,7 @@ Checked against earlier work:
   state code (island areas such as 96799, and 77352), which is now NULL. For 51603 two counties tie
   exactly, and the lower code is taken.
 
-The 17 ZCTAs in the 2025 Gazetteer but not in the 2020 DHC are in the island areas (U.S. Virgin Islands
+The 17 ZCTAs in the 2026 Gazetteer but not in the 2020 DHC are in the island areas (U.S. Virgin Islands
 008xx, Guam, the Northern Mariana Islands and American Samoa), which the DHC file does not cover.
 
 The registry is not tied to these numbers: the tests build fake registries of 1 PK / 1 Field /
@@ -481,7 +483,7 @@ name: `mise run pipeline-updates -- median_household_income`.
 | `unknown` | the server gives no date (Census API, HUD), so a replaced file cannot be seen | Census API: nothing, unless the Census Bureau announces a correction of that year. HUD publishes every quarter at the same URL: `mise run crawler-zip-basics -- --refresh` |
 | `not here` | not downloaded on this computer yet | nothing: the first run of the crawler gets it |
 
-The year of a source is one constant at the top of its crawler; the URLs and the file names follow from it:
+The year in use is one constant at the top of the crawler; the URLs and the file names follow from it:
 
 | Source | Constant | The last editions and the dates of their files |
 |---|---|---|
@@ -490,6 +492,9 @@ The year of a source is one constant at the top of its crawler; the URLs and the
 | ACS 5-year | `YEAR` in [`census_acs5.py`](crawlers/census_acs5.py) **and** `LAST_YEAR` in [`census_acs5_history.py`](crawlers/census_acs5_history.py) | 2024: planned for 2026-01-29 ([schedule](https://www.census.gov/programs-surveys/acs/news/data-releases/2024/release-schedule.html)) |
 | IRS SOI | `YEAR` in [`irs_soi.py`](crawlers/irs_soi.py) **and** `LAST_YEAR` in [`irs_soi_history.py`](crawlers/irs_soi_history.py) | 2021: 2024-02-27, 2022: 2025-02-14, 2023: 2026-10-28 |
 | Census TIGER/Line (529 MB) | `TIGER_YEAR` in [`zcta_geometry.py`](crawlers/zcta_geometry.py) | 2025: 2025-09-23, 2026: 2026-10-07 |
+
+Each source can move on its own. Since 2026-12-22 the Gazetteer (2026) is one year ahead of TIGER/Line (2025): 7,692 of
+the ZCTA points (`lat`, `lng`) are no longer those of TIGER/Line, but each still lies inside its box (`bounds_*`).
 
 A test fails if only one of two paired constants is changed. The crawler checks the new file before it replaces the
 old output (rules D1-D9): a renamed column, another unit or half a file stops it. Then
@@ -508,15 +513,15 @@ mise run pipeline-verify
 ```
 
 compares the two ZIP by ZIP (`-- NAME` for one crawler or Field). It prints the share of ZIPs that agree and the largest
-differences. It fails, with exit code 2, if fewer agree than the Reference asks for. The first run downloads the second
-source (18 MB and 7 MB, no key).
+differences, and for a crawler also the Fields that have no second source yet. It fails, with exit code 2, if fewer agree than
+the Reference asks for. The first run downloads the second source (18 MB and 7 MB, no key).
 
 | Field | Its crawler reads | Compared with | Must agree |
 |---|---|---|---|
 | `median_household_income`, `median_household_income_moe` and the latest year of their history | the Census Data API | the ACS Summary File, one text file for the whole country | all, exactly |
 | `land_area_in_sqmi` | the Census Gazetteer, in square miles | the 2020 Census relationship file, in square meters | 98%, within 1%: the Census corrects water and land every year |
 
-How many agreed the last time is in section 4 of the note of each Field.
+How many agreed, edition by edition, is at the end of the note of each Field.
 
 To see what it finds, the real values (incomes of 2020-2024, areas of the 2025 Gazetteer) were broken on purpose. The
 validators of `crawl` stop some of these mistakes, `pipeline-verify` all of them:

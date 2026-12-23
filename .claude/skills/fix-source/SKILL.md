@@ -22,6 +22,7 @@ explained in "Checks" of `uszipcode/data/README.md`.
    | D8 | another unit, or a new special code | the documentation of the source |
    | D9 | a part of the country is missing | the number of rows, compared with the last edition |
    | B1, B2 | the crawler was not run after a change | run the `mise run` command in the message |
+   | `cannot replace ...` | another program has the file open (Excel, DB Browser) | close it and run the command again |
    | `FAILED` of `pipeline-verify` | wrong column, wrong year or shifted rows; or the second source changed | section 4 of the note of the Field |
 
 3. **Look at the raw file** in `data_pipeline/.cache/crawlers/<name>/`, at the URL and date in `manifest.json` next to it, and at

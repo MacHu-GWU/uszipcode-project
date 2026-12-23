@@ -37,6 +37,7 @@ import urllib.parse
 import urllib.request
 
 from .core import Crawler, Download, DownloadError, Secret
+from .files import replace
 
 USER_AGENT = "uszipcode-data-pipeline (+https://github.com/MacHu-GWU/uszipcode-project)"
 REQUEST_INTERVAL_S = 2
@@ -126,7 +127,7 @@ def _save_manifest(folder: str, manifest: dict) -> None:
     with open(path + ".part", "w", encoding="utf-8", newline="\n") as fh:
         json.dump(manifest, fh, indent=2, sort_keys=True)
         fh.write("\n")
-    os.replace(path + ".part", path)
+    replace(path + ".part", path)
 
 
 def _parse_time(text: str) -> datetime.datetime:
@@ -233,11 +234,7 @@ def _download(crawler_name: str, d: Download, path: str) -> tuple[dict, int]:
                 hint = " (check %s or %s)" % (d.secret.env, d.secret.file) if d.secret else ""
                 raise DownloadError("%s: response starts with %r, expected %r; not cached%s"
                                     % (where, head, d.magic, hint))
-            try:
-                os.replace(part.path, path)
-            except PermissionError:
-                raise DownloadError("%s: cannot replace %s: close programs that have it open and run again"
-                                    % (where, path)) from None
+            replace(part.path, path)
             entry = {"url": d.url, "bytes": part.size, "sha256": part.digest.hexdigest(),
                      "fetched_at_utc": utcnow().strftime(TIME_FORMAT),
                      "last_modified": last_modified, "etag": etag}

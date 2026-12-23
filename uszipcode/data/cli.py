@@ -34,7 +34,7 @@ from .core import HISTORY_SUFFIX, Paths, PipelineError, RegistryError
 from .crawl import run_crawler
 
 
-MAX_CHANGED = 12  # Fields named in the line about what a run changed
+MAX_NAMED = 12  # Fields named in one line
 
 
 def _rel(path: str) -> str:
@@ -77,15 +77,19 @@ def _crawl_line(s: dict) -> str:
     return line + ("\n  " + _changes(s["changes"]) if s["changes"] is not None else "")
 
 
+def _named(fields: Sequence[str]) -> str:
+    """The Fields for one line: only the first ones if there are many."""
+    more = len(fields) - MAX_NAMED
+    return ", ".join([*fields[:MAX_NAMED], "and %d more Fields" % more] if more > 0 else fields)
+
+
 def _changes(changes: dict) -> str:
     """What the run changed in the output, in one line."""
     if not any(changes.values()):
         return "the same values as before"
-    fields = ["%s %s" % (name, format(n, ",")) for name, n in changes["values"].items()]
-    if len(fields) > MAX_CHANGED:
-        fields = fields[:MAX_CHANGED] + ["and %d more Fields" % (len(fields) - MAX_CHANGED)]
     return "changed: %s new rows, %s gone; values changed in the other rows: %s" % (
-        format(changes["new"], ","), format(changes["gone"], ","), ", ".join(fields) or "none")
+        format(changes["new"], ","), format(changes["gone"], ","),
+        _named(["%s %s" % (name, format(n, ",")) for name, n in changes["values"].items()]) or "none")
 
 
 def _unknown(what: str, name: str, options: Sequence[str]) -> str:
@@ -189,6 +193,10 @@ def main(argv: list[str], fields, crawlers, paths: Paths | None = None,
                 results = verify_mod.verify(reference, fields, history_fields, crawlers, paths)
                 print(verify_mod.describe(reference, results), flush=True)
                 passed = passed and all(r.passed for r in results)
+            for crawler in (c for c in crawlers if c.name in args.names):
+                rest = [name for name in crawler.fields if not any(name in r.values for r in selected)]
+                if rest:
+                    print("%s: no second source yet for %s" % (crawler.name, _named(rest)))
             return 0 if passed else 2
         if args.command == "build":
             coverage = build_mod.build(fields, crawlers, paths, pk_set=args.pk_set, history_fields=history_fields)

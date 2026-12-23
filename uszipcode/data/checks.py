@@ -249,6 +249,12 @@ def _load_toml(path: str):
         return None, "[M0] mise.toml is not valid TOML: %s" % e
 
 
+def task_names(mise_toml: str) -> set[str] | None:
+    """The names of the mise tasks; None if the file cannot be read (M0)."""
+    data, _ = _load_toml(mise_toml)
+    return None if data is None else set(data.get("tasks", {}))
+
+
 def _check_mise(crawlers: Sequence[Crawler], mise_toml: str) -> list[str]:
     data, problem = _load_toml(mise_toml)
     if problem:
@@ -296,6 +302,21 @@ def require_valid(fields, crawlers, mise_toml, history_fields=(), references=())
     problems = validate(fields, crawlers, mise_toml, history_fields, references)
     if problems:
         raise RegistryError(problems)
+
+
+def field_modules(packages: Sequence) -> dict[str, list[Field]]:
+    """``{name of the module: its Fields}`` of the Field packages; a Field and its history share a name."""
+    modules = collections.defaultdict(list)
+    for module in (m for package in packages for m in package.MODULES if hasattr(m, "FIELDS")):
+        modules[module.__name__.rsplit(".", 1)[-1]] += module.FIELDS
+    return dict(modules)
+
+
+def complete_modules(modules: dict[str, list[Field]], references: Sequence[Reference], noted: set[str]) -> list[str]:
+    """The Field modules with all parts: a validator for each Field, a second source and a note."""
+    verified = {r.name for r in references}
+    return [name for name, fields in modules.items()
+            if name in noted and name in verified and all(f.validator for f in fields)]
 
 
 def unlisted_modules(package) -> list[str]:
